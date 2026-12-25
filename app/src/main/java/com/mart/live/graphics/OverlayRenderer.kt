@@ -278,58 +278,95 @@ class OverlayRenderer(private val context: Context) {
     }
 
     fun drawNamePlateBitmap(title: String, subtitle: String): Bitmap {
-        val w = 640
-        val h = 132
+        val safeTitle = title.ifBlank { "Presenter" }
+        val safeSubtitle = subtitle.ifBlank { "MART Live News" }
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111111")
+            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.BOLD)
+            textSize = 42f
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.NORMAL)
+            textSize = 31f
+        }
+
+        // Fixed clean canvas matching GL filter aspect ratio; bars dynamically hug text cleanly
+        val w = 720
+        val h = 152
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
-        // Accent left bar
-        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E52D27")
-        }
-        canvas.drawRoundRect(RectF(0f, 8f, 18f, h - 8f), 6f, 6f, accent)
+        val stripeW = 14f
+        val topH = 74f
+        val botTop = topH - 2f
+        val botH = 66f
+        val topY = 8f
+        val botY = topY + botTop
 
-        // Main dark slate plate
-        val bgPath = Path().apply {
-            moveTo(22f, 12f)
-            lineTo(w - 28f, 12f)
-            lineTo(w - 4f, h / 2f)
-            lineTo(w - 28f, h - 12f)
-            lineTo(22f, h - 12f)
-            close()
+        // Auto-fit font size slightly if user enters very long Bangla/English text
+        val maxTitleW = w - stripeW - 96f
+        while (titlePaint.measureText(safeTitle) > maxTitleW && titlePaint.textSize > 24f) {
+            titlePaint.textSize -= 2f
         }
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 0f, w.toFloat(), 0f,
-                Color.argb(238, 20, 25, 35),
-                Color.argb(215, 11, 14, 20),
-                Shader.TileMode.CLAMP
+        val maxSubW = w - 84f
+        while (subPaint.measureText(safeSubtitle) > maxSubW && subPaint.textSize > 20f) {
+            subPaint.textSize -= 2f
+        }
+
+        val titleTextW = titlePaint.measureText(safeTitle)
+        val subTextW = subPaint.measureText(safeSubtitle)
+
+        val whiteRight = (stripeW + 32f + titleTextW + 52f).coerceIn(280f, w - 36f)
+        val redRight = (maxOf(whiteRight + 32f, 44f + subTextW + 54f)).coerceIn(330f, w - 8f)
+
+        // Subtle shadow behind bottom bar for crisp readability on bright camera feeds
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(55, 0, 0, 0)
+        }
+        canvas.drawRoundRect(
+            RectF(2f, botY + 3f, redRight + 2f, botY + botH + 3f),
+            16f, 16f, shadowPaint
+        )
+
+        // 1. Bottom coral-crimson bar (rounded on all corners, wider than top white bar)
+        val redBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#DF4252")
+        }
+        canvas.drawRoundRect(
+            RectF(0f, botY, redRight, botY + botH),
+            16f, 16f, redBarPaint
+        )
+
+        // 2. Top white card (flat left edge, rounded top-right & bottom-right corners)
+        val whitePath = Path().apply {
+            val radii = floatArrayOf(
+                0f, 0f,     // top-left: sharp
+                18f, 18f,   // top-right: rounded
+                18f, 18f,   // bottom-right: rounded
+                0f, 0f      // bottom-left: sharp
             )
+            addRoundRect(RectF(0f, topY, whiteRight, topY + topH), radii, Path.Direction.CW)
         }
-        canvas.drawPath(bgPath, bgPaint)
-
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-            color = Color.argb(140, 255, 255, 255)
-        }
-        canvas.drawPath(bgPath, borderPaint)
-
-        // Title in Kalpurush font
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = this@OverlayRenderer.typeface
-            textSize = 44f
         }
-        canvas.drawText(title.ifBlank { "Presenter" }, 44f, 64f, titlePaint)
+        canvas.drawPath(whitePath, whitePaint)
 
-        // Subtitle ribbon
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFB300")
-            typeface = this@OverlayRenderer.typeface
-            textSize = 29f
+        // 3. Flush vertical red accent stripe on the left edge of the white card
+        val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D92534")
         }
-        canvas.drawText(subtitle.ifBlank { "MART Live News" }, 44f, 104f, subPaint)
+        canvas.drawRect(0f, topY, stripeW, topY + topH, stripePaint)
+
+        // 4. Crisp text centered vertically inside each bar
+        val titleBase = topY + (topH / 2f) - (titlePaint.descent() + titlePaint.ascent()) / 2f
+        canvas.drawText(safeTitle, stripeW + 30f, titleBase, titlePaint)
+
+        val subBase = botY + (botH / 2f) - (subPaint.descent() + subPaint.ascent()) / 2f
+        canvas.drawText(safeSubtitle, stripeW + 30f, subBase, subPaint)
+
         return out
     }
 

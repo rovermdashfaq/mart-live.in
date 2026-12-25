@@ -178,7 +178,7 @@ data class StudioUiState(
     val reconnectAttempt: Int = 0,
     val reconnectCountdownSec: Int = 0,
     val activeSheet: StudioSheet = StudioSheet.NONE,
-    val editOverlaysMode: Boolean = true,
+    val editOverlaysMode: Boolean = false,
     val selectedOverlay: OverlayType? = null,
     val badgeFlipFront: Boolean = true,
     val hasPermissions: Boolean = false,

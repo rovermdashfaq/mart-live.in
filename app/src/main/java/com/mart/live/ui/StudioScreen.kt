@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +32,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -133,142 +139,144 @@ fun StudioScreen(
             state.settings.chromaLayers.getOrNull(2)?.let { it.enabled && it.imageUri.isNotBlank() } == true
         )
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioObsidian)
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
     ) {
-        // 1. Live camera / RTSP preview or polished standby background
-        if (state.hasPermissions) {
-            AndroidView(
-                factory = { ctx ->
-                    SurfaceView(ctx).apply {
-                        holder.addCallback(object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(h: SurfaceHolder) = onSurfaceCreated(h)
-                            override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) =
-                                onSurfaceChanged(w, ht)
-                            override fun surfaceDestroyed(h: SurfaceHolder) = onSurfaceDestroyed()
-                        })
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            PermissionStandbyView(onRequestPermissions = onRequestPermissions)
-        }
-
-        // 1b. Firestore Layer 1 (background / headline strip PNG) shown on screen whenever loaded & enabled
-        if (state.settings.bulletinMode) {
-            FirestoreLayerImage(
-                layer = state.settings.chromaLayers.getOrNull(0),
-                assetVersion = state.firestoreAssetVersion,
-                contentDescription = "Firestore Layer 1",
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        // 2. Bottom Rover Bulletin Dual-Line Ticker (drawn between Layer 1 and Layer 2/3 when custom PNG layers exist)
-        if (state.settings.showTicker && hasFirestoreLayer2Or3) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 64.dp)
-                    .fillMaxWidth()
-            ) {
-                NewsBulletinLiveBar(
-                    title1 = state.settings.tickerText,
-                    title2 = state.settings.title2Text,
-                    scrollSpeedFactor = state.settings.scrollSpeedFactor,
-                    bulletinLabel = state.settings.bulletinHeadline.ifBlank { "BULLETIN" },
-                    timerCycleFlow = timerCycleFlow,
-                    drawBoxes = false,
-                    drawTimer = false,
-                    onClick = { onOpenSheet(StudioSheet.TICKER) }
-                )
-            }
-        }
-
-        // 2b. Firestore Layer 2 & Layer 3 (drawn OVER headlines, matching exact HTML draw order)
-        if (state.settings.bulletinMode) {
-            FirestoreLayerImage(
-                layer = state.settings.chromaLayers.getOrNull(1),
-                assetVersion = state.firestoreAssetVersion,
-                contentDescription = "Firestore Layer 2",
-                modifier = Modifier.fillMaxSize()
-            )
-            FirestoreLayerImage(
-                layer = state.settings.chromaLayers.getOrNull(2),
-                assetVersion = state.firestoreAssetVersion,
-                contentDescription = "Firestore Layer 3",
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        // 2c. Timer/Date overlay drawn ON TOP of Layer 3 PNG
-        if (state.settings.showTicker && hasFirestoreLayer2Or3) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 74.dp)
-                    .width(114.dp)
-                    .height(40.dp)
-            ) {
-                TimerBoxText(
-                    timerCycleFlow = timerCycleFlow,
-                    barRed = Color.Transparent,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // 2d. Interactive draggable logo/badge/nameplate overlay layer (visible even when Bulletin Mode is active)
-        if (state.editOverlaysMode) {
-            OverlayDragCanvas(
-                state = state,
-                onOverlayDragged = onOverlayDragged,
-                onSelectOverlay = onSelectOverlay
-            )
-        }
-
-        // 3. Top Tally Strip HUD (with Firestore status pill)
+        // 1. Slim Top Tally Bar (sits cleanly ABOVE the 16:9 video — never covers Live/READY/DB artwork)
         TopTallyBar(
             state = state,
             onToggleMute = onToggleMute,
             onFlipCamera = onFlipCamera,
             onToggleEditOverlays = onToggleEditOverlays,
-            onSyncFirestore = onSyncFirestore,
-            modifier = Modifier.align(Alignment.TopCenter)
+            onSyncFirestore = onSyncFirestore
         )
 
-        // 4. Bottom Rover Bulletin Dual-Line Ticker + 20s/10s Timer Box + Director Control Dock
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter)
+        // 2. Centered Exact 16:9 Program Monitor (matches YouTube Live / MP4 output 1:1)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
         ) {
-            if (state.settings.showTicker && !hasFirestoreLayer2Or3) {
-                NewsBulletinLiveBar(
-                    title1 = state.settings.tickerText,
-                    title2 = state.settings.title2Text,
-                    scrollSpeedFactor = state.settings.scrollSpeedFactor,
-                    bulletinLabel = if (state.settings.bulletinMode) {
-                        state.settings.bulletinHeadline.ifBlank { "BULLETIN" }
-                    } else {
-                        "BULLETIN"
-                    },
-                    timerCycleFlow = timerCycleFlow,
-                    drawBoxes = true,
-                    drawTimer = true,
-                    onClick = { onOpenSheet(StudioSheet.TICKER) }
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                    .clipToBounds()
+                    .background(StudioObsidian)
+            ) {
+                if (state.hasPermissions) {
+                    // Live GL SurfaceView already draws Camera + Layer 1 + Headlines + Layer 2 + Layer 3 + Timer + Logos + Badge + NamePlate.
+                    // ZERO duplicate Compose images/text are drawn on top so there is NEVER any ghosting or double logo!
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceView(ctx).apply {
+                                holder.addCallback(object : SurfaceHolder.Callback {
+                                    override fun surfaceCreated(h: SurfaceHolder) = onSurfaceCreated(h)
+                                    override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) =
+                                        onSurfaceChanged(w, ht)
+                                    override fun surfaceDestroyed(h: SurfaceHolder) = onSurfaceDestroyed()
+                                })
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Drag-only transparent outlines appear ONLY when user taps the Move/Drag icon in top bar
+                    if (state.editOverlaysMode) {
+                        OverlayDragCanvas(
+                            state = state,
+                            liveSurfaceActive = true,
+                            onOverlayDragged = onOverlayDragged,
+                            onSelectOverlay = onSelectOverlay
+                        )
+                    }
+                } else {
+                    // Standby preview (before camera permission or on camera-less emulator)
+                    PermissionStandbyView(onRequestPermissions = onRequestPermissions)
+
+                    if (state.settings.bulletinMode) {
+                        FirestoreLayerImage(
+                            layer = state.settings.chromaLayers.getOrNull(0),
+                            assetVersion = state.firestoreAssetVersion,
+                            contentDescription = "Firestore Layer 1",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (state.settings.showTicker) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                        ) {
+                            NewsBulletinLiveBar(
+                                title1 = state.settings.tickerText,
+                                title2 = state.settings.title2Text,
+                                scrollSpeedFactor = state.settings.scrollSpeedFactor,
+                                bulletinLabel = state.settings.bulletinHeadline.ifBlank { "BULLETIN" },
+                                timerCycleFlow = timerCycleFlow,
+                                drawBoxes = !hasFirestoreLayer2Or3,
+                                drawTimer = !hasFirestoreLayer2Or3,
+                                onClick = { onOpenSheet(StudioSheet.TICKER) }
+                            )
+                        }
+                    }
+
+                    if (state.settings.bulletinMode) {
+                        FirestoreLayerImage(
+                            layer = state.settings.chromaLayers.getOrNull(1),
+                            assetVersion = state.firestoreAssetVersion,
+                            contentDescription = "Firestore Layer 2",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        FirestoreLayerImage(
+                            layer = state.settings.chromaLayers.getOrNull(2),
+                            assetVersion = state.firestoreAssetVersion,
+                            contentDescription = "Firestore Layer 3",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (state.settings.showTicker && hasFirestoreLayer2Or3) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 6.dp, bottom = 8.dp)
+                                .width(84.dp)
+                                .height(30.dp)
+                        ) {
+                            TimerBoxText(
+                                timerCycleFlow = timerCycleFlow,
+                                barRed = Color.Transparent,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+
+                    OverlayDragCanvas(
+                        state = state,
+                        liveSurfaceActive = false,
+                        onOverlayDragged = onOverlayDragged,
+                        onSelectOverlay = onSelectOverlay
+                    )
+                }
             }
-            BottomDirectorDock(
-                state = state,
-                onToggleLive = onToggleLive,
-                onToggleRecord = onToggleRecord,
-                onPickMedia = onPickMedia,
-                onOpenSheet = onOpenSheet,
-                onOpenCameraMode = onOpenCameraMode
-            )
         }
+
+        // 3. Slim Bottom Director Dock (sits cleanly BELOW the 16:9 video — never covers the ticker bar!)
+        BottomDirectorDock(
+            state = state,
+            onToggleLive = onToggleLive,
+            onToggleRecord = onToggleRecord,
+            onPickMedia = onPickMedia,
+            onOpenSheet = onOpenSheet,
+            onOpenCameraMode = onOpenCameraMode
+        )
     }
 }
 
@@ -521,6 +529,7 @@ private fun PermissionStandbyView(onRequestPermissions: () -> Unit) {
 @Composable
 private fun OverlayDragCanvas(
     state: StudioUiState,
+    liveSurfaceActive: Boolean,
     onOverlayDragged: (OverlayType, Float, Float) -> Unit,
     onSelectOverlay: (OverlayType?) -> Unit
 ) {
@@ -533,31 +542,32 @@ private fun OverlayDragCanvas(
         val scaleX = widthPx / VirtualCanvas.WIDTH
         val scaleY = heightPx / VirtualCanvas.HEIGHT
 
-        if (s.bulletinMode) {
-            // Subtle indicator pill when bulletin chroma layers are active
+        if (liveSurfaceActive && state.editOverlaysMode) {
+            // Subtle hint badge while positioning overlays over the live 16:9 feed
             Surface(
-                color = StudioAmber.copy(alpha = 0.22f),
+                color = StudioObsidian.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 62.dp)
-                    .border(1.dp, StudioAmber, RoundedCornerShape(8.dp))
+                    .padding(top = 6.dp)
+                    .border(1.dp, StudioAmber.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
             ) {
                 Text(
-                    text = "Bulletin Mode (3 Chroma-Key Layers Active)",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Drag boxes to reposition • Tap move icon when done",
+                    style = MaterialTheme.typography.labelSmall,
                     color = StudioAmber,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }
 
-        // Logo 1 draggable box (visible in BOTH normal mode & Bulletin mode, matching attached HTML)
+        // Logo 1 draggable box
         if (s.showLogo) {
             DraggableOverlayHandle(
                 label = "Logo 1",
                 uri = s.logoUri,
                 assetVersion = state.firestoreAssetVersion,
+                showArtwork = !liveSurfaceActive,
                 xPx = s.logoX * scaleX,
                 yPx = s.logoY * scaleY,
                 wDp = with(density) { (s.logoSize * scaleX).toDp() },
@@ -569,12 +579,13 @@ private fun OverlayDragCanvas(
             )
         }
 
-        // Logo 2 draggable box (requested second draggable logo)
+        // Logo 2 draggable box
         if (s.showLogo2) {
             DraggableOverlayHandle(
                 label = "Logo 2",
                 uri = s.logo2Uri,
                 assetVersion = state.firestoreAssetVersion,
+                showArtwork = !liveSurfaceActive,
                 xPx = s.logo2X * scaleX,
                 yPx = s.logo2Y * scaleY,
                 wDp = with(density) { (s.logo2Size * scaleX).toDp() },
@@ -591,6 +602,7 @@ private fun OverlayDragCanvas(
             DraggableOverlayHandle(
                 label = if (state.badgeFlipFront) "Badge" else "LIVE",
                 uri = s.badgeUri,
+                showArtwork = !liveSurfaceActive,
                 xPx = s.badgeX * scaleX,
                 yPx = s.badgeY * scaleY,
                 wDp = with(density) { (s.badgeSize * scaleX).toDp() },
@@ -604,10 +616,11 @@ private fun OverlayDragCanvas(
         }
 
         // Video logo draggable box
-        if (s.showVideoLogo && !s.bulletinMode) {
+        if (s.showVideoLogo) {
             DraggableOverlayHandle(
                 label = "Video Logo",
                 uri = s.videoLogoUri,
+                showArtwork = !liveSurfaceActive,
                 xPx = s.videoLogoX * scaleX,
                 yPx = s.videoLogoY * scaleY,
                 wDp = with(density) { (s.videoLogoSize * scaleX).toDp() },
@@ -619,20 +632,28 @@ private fun OverlayDragCanvas(
             )
         }
 
-        // Nameplate draggable handle
+        // Nameplate draggable box (matches redesigned 560x118 GL nameplate 1:1)
         if (s.showNamePlate) {
+            val npW = with(density) { (560f * scaleX).toDp() }.coerceAtLeast(120.dp)
+            val npH = with(density) { (118f * scaleY).toDp() }.coerceAtLeast(48.dp)
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset((s.nameX * scaleX).roundToInt(), (s.nameY * scaleY).roundToInt())
                     }
-                    .width(with(density) { (420f * scaleX).toDp() }.coerceAtLeast(120.dp))
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(StudioSlate.copy(alpha = 0.72f))
-                    .border(
-                        width = if (state.selectedOverlay == OverlayType.NAMEPLATE) 2.dp else 1.dp,
-                        color = if (state.selectedOverlay == OverlayType.NAMEPLATE) LiveCrimson else Color.White.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(8.dp)
+                    .size(width = npW, height = npH)
+                    .then(
+                        if (liveSurfaceActive) {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    width = if (state.selectedOverlay == OverlayType.NAMEPLATE) 2.dp else 1.5.dp,
+                                    color = if (state.selectedOverlay == OverlayType.NAMEPLATE) LiveCrimson else Color.White.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                        } else {
+                            Modifier
+                        }
                     )
                     .pointerInput(Unit) {
                         detectDragGestures(
@@ -647,30 +668,57 @@ private fun OverlayDragCanvas(
                             }
                         )
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
+                if (liveSurfaceActive) {
+                    Text(
+                        text = "Name Plate",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
                         modifier = Modifier
-                            .width(4.dp)
-                            .height(28.dp)
-                            .background(LiveCrimson, RoundedCornerShape(2.dp))
+                            .align(Alignment.TopEnd)
+                            .background(LiveCrimson.copy(alpha = 0.85f), RoundedCornerShape(bottomStart = 6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
-                    Column {
-                        Text(
-                            s.nameTitle.ifBlank { "Presenter" },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextIce,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            s.nameSubtitle.ifBlank { "MART Live News" },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = StudioAmber,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                } else {
+                    // Redesigned two-tier Name Plate preview matching the user's attached reference image
+                    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
+                                .background(Color.White)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(5.dp)
+                                        .height(26.dp)
+                                        .background(Color(0xFFD92534))
+                                )
+                                Text(
+                                    s.nameTitle.ifBlank { "Presenter" },
+                                    color = Color(0xFF111111),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFDF4252))
+                                .padding(start = 15.dp, end = 16.dp, top = 3.dp, bottom = 3.dp)
+                        ) {
+                            Text(
+                                s.nameSubtitle.ifBlank { "MART Live News" },
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -712,6 +760,7 @@ private fun DraggableOverlayHandle(
     label: String,
     uri: String,
     assetVersion: Int = 0,
+    showArtwork: Boolean = true,
     xPx: Float,
     yPx: Float,
     wDp: androidx.compose.ui.unit.Dp,
@@ -729,10 +778,14 @@ private fun DraggableOverlayHandle(
             .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
             .size(width = wDp.coerceAtLeast(48.dp), height = hDp.coerceAtLeast(48.dp))
             .clip(shape)
-            .background(if (uri.isNotBlank()) Color.Transparent else StudioObsidian.copy(alpha = 0.25f))
+            .background(
+                if (showArtwork && uri.isNotBlank()) Color.Transparent
+                else if (!showArtwork) Color.Transparent
+                else StudioObsidian.copy(alpha = 0.25f)
+            )
             .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) accentColor else Color.White.copy(alpha = 0.35f),
+                width = if (selected) 2.dp else 1.5.dp,
+                color = if (selected) accentColor else Color.White.copy(alpha = 0.7f),
                 shape = shape
             )
             .pointerInput(label) {
@@ -746,7 +799,7 @@ private fun DraggableOverlayHandle(
             },
         contentAlignment = Alignment.Center
     ) {
-        if (uri.isNotBlank()) {
+        if (showArtwork && uri.isNotBlank()) {
             val data: Any = if (uri.startsWith("/")) File(uri) else Uri.parse(uri)
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -765,8 +818,11 @@ private fun DraggableOverlayHandle(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextIce.copy(alpha = 0.85f),
-                maxLines = 1
+                color = Color.White,
+                maxLines = 1,
+                modifier = Modifier
+                    .background(accentColor.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
             )
         }
     }
@@ -802,13 +858,8 @@ private fun TopTallyBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xE00B0E14), Color.Transparent)
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .background(StudioObsidian)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1054,13 +1105,8 @@ private fun BottomDirectorDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color(0xEE0B0E14))
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .background(StudioObsidian)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1141,7 +1187,7 @@ private fun BottomDirectorDock(
                 onClick = { onPickMedia("videologo") }
             )
             DockActionButton(
-                label = "Bulletin",
+                label = "Layers",
                 icon = Icons.Default.Layers,
                 active = state.settings.bulletinMode,
                 activeColor = LiveCrimson,

@@ -478,8 +478,8 @@ fun BulletinDialogSheet(
         else -> TextMuted
     }
     StudioModalPanel(
-        title = "Bulletin Mode & Firestore Layers",
-        subtitle = "Auto-synced layers & logo from Firestore (${settings.firestoreCollection}/${settings.firestoreDocumentId})",
+        title = "Layers & Bulletin Control",
+        subtitle = "Turn any layer ON/OFF • Auto-synced from Firestore (${settings.firestoreCollection}/${settings.firestoreDocumentId})",
         onDismiss = onDismiss
     ) {
         Column(
@@ -556,10 +556,54 @@ fun BulletinDialogSheet(
             }
 
             StudioToggleRow(
-                label = "Enable Bulletin Mode",
+                label = "Enable Bulletin Mode (Master)",
                 checked = settings.bulletinMode,
                 onCheckedChange = { c -> onUpdate { it.copy(bulletinMode = c) } }
             )
+
+            // One-tap ON/OFF switches for EVERY overlay layer
+            Text("Quick Layer On/Off", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OverlayToggleChip(
+                    label = "Ticker",
+                    checked = settings.showTicker,
+                    modifier = Modifier.weight(1f)
+                ) { c -> onUpdate { it.copy(showTicker = c) } }
+                OverlayToggleChip(
+                    label = "Name Plate",
+                    checked = settings.showNamePlate,
+                    modifier = Modifier.weight(1f)
+                ) { c -> onUpdate { it.copy(showNamePlate = c) } }
+                OverlayToggleChip(
+                    label = "Badge",
+                    checked = settings.showBadge,
+                    modifier = Modifier.weight(1f)
+                ) { c -> onUpdate { it.copy(showBadge = c) } }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OverlayToggleChip(
+                    label = "Logo 1",
+                    checked = settings.showLogo,
+                    modifier = Modifier.weight(1f)
+                ) { c -> onUpdate { it.copy(showLogo = c) } }
+                OverlayToggleChip(
+                    label = "Logo 2",
+                    checked = settings.showLogo2,
+                    modifier = Modifier.weight(1f)
+                ) { c -> onUpdate { it.copy(showLogo2 = c) } }
+                OverlayToggleChip(
+                    label = "Video Logo",
+                    checked = settings.showVideoLogo,
+                    modifier = Modifier.weight(1f)
+                ) { c -> onUpdate { it.copy(showVideoLogo = c) } }
+            }
+            HorizontalDivider(color = StudioOutline)
 
             StudioTextField(
                 value = settings.bulletinHeadline,

@@ -356,7 +356,7 @@ class StreamEngine(
                         overlayRenderer.drawNamePlateBitmap(settings.nameTitle, settings.nameSubtitle)
                     )
                 }
-                placeFilter(namePlateFilter, settings.nameX, settings.nameY, 520f, 108f)
+                placeFilter(namePlateFilter, settings.nameX, settings.nameY, 560f, 118f)
             } else if (lastNamePlateKey != "OFF") {
                 lastNamePlateKey = "OFF"
                 clearFilter(namePlateFilter)
