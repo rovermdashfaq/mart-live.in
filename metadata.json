@@ -1,0 +1,6 @@
+{
+  "name": "MART Live",
+  "description": "Bangla live RTMP streaming studio with draggable overlays, scrolling ticker, bulletin chroma-key layers, local MP4 recording, and Wi-Fi RTSP multi-camera switching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
