@@ -118,6 +118,11 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                // Show static nameplate inside GL only while user is actively repositioning overlays
+                LaunchedEffect(state.editOverlaysMode) {
+                    streamEngine.setDragModePreview(state.editOverlaysMode)
+                }
+
                 LaunchedEffect(state.toastMessage) {
                     state.toastMessage?.let { msg ->
                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
@@ -193,7 +198,11 @@ class MainActivity : ComponentActivity() {
                         viewModel.onOverlayDragged(overlay, dx, dy)
                     },
                     onSelectOverlay = { viewModel.selectOverlay(it) },
-                    onSyncFirestore = { viewModel.syncFromFirestore(manual = true) }
+                    onSyncFirestore = { viewModel.syncFromFirestore(manual = true) },
+                    onTriggerNamePlate = { item ->
+                        viewModel.triggerNamePlate(item)
+                        streamEngine.triggerNamePlate(item)
+                    }
                 )
 
                 // Modals & Studio Drawers
@@ -284,7 +293,15 @@ class MainActivity : ComponentActivity() {
                     StudioSheet.TICKER -> {
                         TickerNamePlateDialogSheet(
                             settings = state.settings,
+                            activeNamePlateId = state.activeNamePlateId,
                             onUpdate = { transform -> viewModel.updateSettings(transform) },
+                            onAddNamePlate = { title, sub -> viewModel.addNamePlate(title, sub) },
+                            onUpdateNamePlate = { id, title, sub -> viewModel.updateNamePlate(id, title, sub) },
+                            onDeleteNamePlate = { id -> viewModel.deleteNamePlate(id) },
+                            onTriggerNamePlate = { item ->
+                                viewModel.triggerNamePlate(item)
+                                streamEngine.triggerNamePlate(item)
+                            },
                             onDismiss = { viewModel.closeSheet() }
                         )
                     }

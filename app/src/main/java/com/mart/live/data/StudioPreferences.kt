@@ -3,7 +3,10 @@ package com.mart.live.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.mart.live.model.ChromaLayerConfig
+import com.mart.live.model.NamePlateItem
 import com.mart.live.model.StudioSettings
+import org.json.JSONArray
+import org.json.JSONObject
 
 class StudioPreferences(context: Context) {
 
@@ -60,6 +63,10 @@ class StudioPreferences(context: Context) {
             showTicker = prefs.getBoolean("showTicker", defaults.showTicker),
             nameTitle = get("nameTitle", defaults.nameTitle),
             nameSubtitle = get("nameSubtitle", defaults.nameSubtitle),
+            namePlates = loadNamePlates(
+                legacyTitle = get("nameTitle", defaults.nameTitle),
+                legacySubtitle = get("nameSubtitle", defaults.nameSubtitle)
+            ),
             tickerText = get("tickerText", defaults.tickerText),
             title2Text = get("title2Text", defaults.title2Text),
             scrollSpeedFactor = prefs.getFloat("scrollSpeedFactor", defaults.scrollSpeedFactor),
@@ -115,6 +122,7 @@ class StudioPreferences(context: Context) {
             putBoolean("showTicker", s.showTicker)
             putString("nameTitle", s.nameTitle)
             putString("nameSubtitle", s.nameSubtitle)
+            putString("namePlatesJson", encodeNamePlates(s.namePlates))
             putString("tickerText", s.tickerText)
             putString("title2Text", s.title2Text)
             putFloat("scrollSpeedFactor", s.scrollSpeedFactor)
@@ -148,5 +156,46 @@ class StudioPreferences(context: Context) {
             .putString("cam1", cam1Ip.trim())
             .putString("cam2", cam2Ip.trim())
             .apply()
+    }
+
+    private fun loadNamePlates(legacyTitle: String, legacySubtitle: String): List<NamePlateItem> {
+        val raw = get("namePlatesJson", "")
+        if (raw.isNotBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                val list = mutableListOf<NamePlateItem>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").ifBlank { "np_${i + 1}" }
+                    val title = obj.optString("title")
+                    val subtitle = obj.optString("subtitle")
+                    if (title.isNotBlank() || subtitle.isNotBlank()) {
+                        list.add(NamePlateItem(id = id, title = title, subtitle = subtitle))
+                    }
+                }
+                if (list.isNotEmpty()) return list
+            } catch (_: Throwable) {
+            }
+        }
+        return listOf(
+            NamePlateItem(
+                id = "np_1",
+                title = legacyTitle.ifBlank { "Presenter" },
+                subtitle = legacySubtitle.ifBlank { "MART Live News" }
+            )
+        )
+    }
+
+    private fun encodeNamePlates(items: List<NamePlateItem>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            val obj = JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("subtitle", item.subtitle)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
     }
 }

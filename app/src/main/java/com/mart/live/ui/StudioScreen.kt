@@ -105,12 +105,16 @@ import com.mart.live.ui.theme.TallyGreen
 import com.mart.live.ui.theme.TextIce
 import com.mart.live.ui.theme.TextMuted
 import com.mart.live.util.NetworkUtils
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.platform.LocalContext
 import coil.request.ImageRequest
 import com.mart.live.model.FirestoreSyncStatus
+import com.mart.live.model.NamePlateAnimTiming
+import com.mart.live.model.NamePlateItem
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -132,7 +136,8 @@ fun StudioScreen(
     onToggleEditOverlays: () -> Unit,
     onOverlayDragged: (OverlayType, Float, Float) -> Unit,
     onSelectOverlay: (OverlayType?) -> Unit,
-    onSyncFirestore: () -> Unit = {}
+    onSyncFirestore: () -> Unit = {},
+    onTriggerNamePlate: (NamePlateItem) -> Unit = {}
 ) {
     val hasFirestoreLayer2Or3 = state.settings.bulletinMode && (
         state.settings.chromaLayers.getOrNull(1)?.let { it.enabled && it.imageUri.isNotBlank() } == true ||
@@ -275,7 +280,8 @@ fun StudioScreen(
             onToggleRecord = onToggleRecord,
             onPickMedia = onPickMedia,
             onOpenSheet = onOpenSheet,
-            onOpenCameraMode = onOpenCameraMode
+            onOpenCameraMode = onOpenCameraMode,
+            onTriggerNamePlate = onTriggerNamePlate
         )
     }
 }
@@ -680,8 +686,25 @@ private fun OverlayDragCanvas(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 } else {
-                    // Redesigned two-tier Name Plate preview matching the user's attached reference image
-                    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                    // Animated standby preview of the active (or first) redesigned two-tier Name Plate
+                    val activeItem = s.namePlates.firstOrNull { it.id == state.activeNamePlateId }
+                    val displayItem = activeItem ?: s.namePlates.firstOrNull()
+                    val tSec = state.activeNamePlateProgress * NamePlateAnimTiming.TOTAL_SEC
+                    val animScale = when {
+                        activeItem == null -> 1f // static preview when idle in standby
+                        tSec < NamePlateAnimTiming.IN_SEC -> (tSec / NamePlateAnimTiming.IN_SEC).coerceIn(0f, 1f)
+                        tSec < NamePlateAnimTiming.IN_SEC + NamePlateAnimTiming.HOLD_SEC -> 1f
+                        else -> (1f - (tSec - NamePlateAnimTiming.IN_SEC - NamePlateAnimTiming.HOLD_SEC) / NamePlateAnimTiming.OUT_SEC).coerceIn(0f, 1f)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = animScale
+                                translationX = (1f - animScale) * -40f
+                            },
+                        verticalArrangement = Arrangement.Center
+                    ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
@@ -695,7 +718,7 @@ private fun OverlayDragCanvas(
                                         .background(Color(0xFFD92534))
                                 )
                                 Text(
-                                    s.nameTitle.ifBlank { "Presenter" },
+                                    displayItem?.title?.ifBlank { "Presenter" } ?: s.nameTitle.ifBlank { "Presenter" },
                                     color = Color(0xFF111111),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
@@ -712,7 +735,7 @@ private fun OverlayDragCanvas(
                                 .padding(start = 15.dp, end = 16.dp, top = 3.dp, bottom = 3.dp)
                         ) {
                             Text(
-                                s.nameSubtitle.ifBlank { "MART Live News" },
+                                displayItem?.subtitle?.ifBlank { "MART Live News" } ?: s.nameSubtitle.ifBlank { "MART Live News" },
                                 color = Color.White,
                                 fontSize = 9.sp,
                                 maxLines = 1,
@@ -1100,14 +1123,107 @@ private fun BottomDirectorDock(
     onPickMedia: (String) -> Unit,
     onOpenSheet: (StudioSheet) -> Unit,
     onOpenCameraMode: () -> Unit,
+    onTriggerNamePlate: (NamePlateItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .background(StudioObsidian)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        // Dynamic Name Plate trigger row: 1 dedicated animated button per saved Name Plate!
+        if (state.settings.showNamePlate) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                state.settings.namePlates.forEachIndexed { idx, plate ->
+                    val isPlaying = state.activeNamePlateId == plate.id
+                    Surface(
+                        onClick = { onTriggerNamePlate(plate) },
+                        color = if (isPlaying) LiveCrimson.copy(alpha = 0.28f) else StudioPanel,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .border(
+                                width = 1.dp,
+                                color = if (isPlaying) LiveCrimson else StudioOutline,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .testTag("nameplate_trigger_${idx}")
+                    ) {
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Show ${plate.title}",
+                                    tint = if (isPlaying) LiveCrimson else StudioAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = plate.title.ifBlank { "Plate ${idx + 1}" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isPlaying) Color.White else TextIce,
+                                    maxLines = 1
+                                )
+                            }
+                            if (isPlaying) {
+                                Box(modifier = Modifier.matchParentSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .fillMaxWidth(state.activeNamePlateProgress.coerceIn(0f, 1f))
+                                            .height(3.dp)
+                                            .background(LiveCrimson)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    onClick = { onOpenSheet(StudioSheet.TICKER) },
+                    color = StudioSlate,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .border(1.dp, StudioOutline, RoundedCornerShape(10.dp))
+                        .testTag("add_nameplate_quick_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add or edit name plates",
+                            tint = TallyGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Name Plate",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()

@@ -9,6 +9,8 @@ import com.mart.live.data.StudioPreferences
 import com.mart.live.model.CameraSourceType
 import com.mart.live.model.ChromaLayerConfig
 import com.mart.live.model.FirestoreSyncStatus
+import com.mart.live.model.NamePlateAnimTiming
+import com.mart.live.model.NamePlateItem
 import com.mart.live.model.OverlayType
 import com.mart.live.model.StreamStatus
 import com.mart.live.model.StudioSettings
@@ -40,6 +42,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var clockCycleJob: Job? = null
     private var saveSettingsJob: Job? = null
     private var firestoreSyncJob: Job? = null
+    private var namePlateAnimJob: Job? = null
     private val clockCycle = com.mart.live.util.BulletinClockCycle()
 
     init {
@@ -271,6 +274,74 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(toastMessage = null) }
     }
 
+    fun addNamePlate(title: String, subtitle: String) {
+        val cleanTitle = title.trim()
+        val cleanSubtitle = subtitle.trim()
+        if (cleanTitle.isBlank() && cleanSubtitle.isBlank()) {
+            showToast("Enter a name or subtitle")
+            return
+        }
+        val newItem = NamePlateItem(
+            id = "np_${System.currentTimeMillis()}",
+            title = cleanTitle.ifBlank { "Presenter" },
+            subtitle = cleanSubtitle
+        )
+        updateSettings { s ->
+            s.copy(
+                namePlates = s.namePlates + newItem,
+                showNamePlate = true
+            )
+        }
+        showToast("Name plate added")
+    }
+
+    fun updateNamePlate(id: String, title: String, subtitle: String) {
+        updateSettings { s ->
+            val updated = s.namePlates.map {
+                if (it.id == id) it.copy(title = title, subtitle = subtitle) else it
+            }
+            val first = updated.firstOrNull()
+            s.copy(
+                namePlates = updated,
+                nameTitle = first?.title ?: s.nameTitle,
+                nameSubtitle = first?.subtitle ?: s.nameSubtitle
+            )
+        }
+    }
+
+    fun deleteNamePlate(id: String) {
+        val isActive = _uiState.value.activeNamePlateId == id
+        if (isActive) {
+            namePlateAnimJob?.cancel()
+            _uiState.update { it.copy(activeNamePlateId = null, activeNamePlateProgress = 0f) }
+        }
+        updateSettings { s ->
+            s.copy(namePlates = s.namePlates.filterNot { it.id == id })
+        }
+    }
+
+    fun triggerNamePlate(item: NamePlateItem) {
+        if (!_uiState.value.settings.showNamePlate) {
+            updateSettings { it.copy(showNamePlate = true) }
+        }
+        namePlateAnimJob?.cancel()
+        val startMs = System.currentTimeMillis()
+        val totalMs = (NamePlateAnimTiming.TOTAL_SEC * 1000f).toLong()
+        _uiState.update { it.copy(activeNamePlateId = item.id, activeNamePlateProgress = 0f) }
+        namePlateAnimJob = viewModelScope.launch {
+            while (true) {
+                val elapsed = System.currentTimeMillis() - startMs
+                if (elapsed >= totalMs) {
+                    _uiState.update { it.copy(activeNamePlateId = null, activeNamePlateProgress = 0f) }
+                    break
+                }
+                val p = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                _uiState.update { it.copy(activeNamePlateProgress = p) }
+                delay(50L)
+            }
+        }
+    }
+
     fun updateSettings(transform: (StudioSettings) -> StudioSettings) {
         val updated = transform(_uiState.value.settings)
         _uiState.update { it.copy(settings = updated) }
@@ -376,6 +447,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         clockCycleJob?.cancel()
         saveSettingsJob?.cancel()
         firestoreSyncJob?.cancel()
+        namePlateAnimJob?.cancel()
         prefs.saveSettings(_uiState.value.settings)
         super.onCleared()
     }

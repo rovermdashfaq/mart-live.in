@@ -45,6 +45,19 @@ data class BulletinLinkItem(
     val thumbnail: String = ""
 )
 
+data class NamePlateItem(
+    val id: String,
+    val title: String,
+    val subtitle: String
+)
+
+object NamePlateAnimTiming {
+    const val IN_SEC = 0.55f
+    const val HOLD_SEC = 3.50f
+    const val OUT_SEC = 0.50f
+    const val TOTAL_SEC = IN_SEC + HOLD_SEC + OUT_SEC // 4.55s total
+}
+
 data class FirestoreAssetState(
     val status: FirestoreSyncStatus = FirestoreSyncStatus.IDLE,
     val layer1Loaded: Boolean = false,
@@ -104,6 +117,9 @@ data class StudioSettings(
     val showTicker: Boolean = true,
     val nameTitle: String = "Presenter",
     val nameSubtitle: String = "MART Live News",
+    val namePlates: List<NamePlateItem> = listOf(
+        NamePlateItem(id = "np_1", title = "Presenter", subtitle = "MART Live News")
+    ),
     // Exact Rover Bulletin dual-headline ticker fields
     val tickerText: String = "Breaking News: MART Live broadcast is now on air...",
     val title2Text: String = "Stay tuned for the latest updates in our next bulletin...",
@@ -187,7 +203,9 @@ data class StudioUiState(
     val firestoreState: FirestoreAssetState = FirestoreAssetState(),
     val otherLinks: List<BulletinLinkItem> = emptyList(),
     // Cache-bust version incremented whenever Firestore refreshes local PNG files
-    val firestoreAssetVersion: Int = 0
+    val firestoreAssetVersion: Int = 0,
+    val activeNamePlateId: String? = null,
+    val activeNamePlateProgress: Float = 0f
 ) {
     val isStreamingOrConnecting: Boolean
         get() = streamStatus == StreamStatus.LIVE ||

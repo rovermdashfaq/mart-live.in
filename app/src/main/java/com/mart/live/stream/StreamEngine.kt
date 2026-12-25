@@ -10,6 +10,8 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import com.mart.live.graphics.OverlayRenderer
 import com.mart.live.model.CameraSourceType
+import com.mart.live.model.NamePlateAnimTiming
+import com.mart.live.model.NamePlateItem
 import com.mart.live.model.StreamStatus
 import com.mart.live.model.StudioSettings
 import com.mart.live.model.VirtualCanvas
@@ -77,6 +79,12 @@ class StreamEngine(
     private var lastVideoLogoKey = ""
     private var lastNamePlateKey = ""
     private var lastBulletinKey = ""
+
+    // Animated Name Plate state (runs at 30 FPS ONLY while playing IN -> 3.5s HOLD -> OUT)
+    @Volatile private var activeAnimPlate: NamePlateItem? = null
+    @Volatile private var animStartElapsedMs: Long = 0L
+    @Volatile private var showNamePlateForDrag = false
+    private var lastDrawnAnimHoldDone = false
 
     private val reconnectTick = object : Runnable {
         override fun run() {
@@ -155,6 +163,72 @@ class StreamEngine(
         if (!released) {
             applyOverlays(currentSettings, badgeFront)
         }
+    }
+
+    private val namePlateAnimRunnable = object : Runnable {
+        override fun run() {
+            if (released) return
+            val plate = activeAnimPlate ?: return
+            if (!filtersAttached || !currentSettings.showNamePlate) {
+                activeAnimPlate = null
+                clearFilter(namePlateFilter)
+                return
+            }
+            val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - animStartElapsedMs) / 1000f)
+                .coerceAtLeast(0f)
+            if (elapsedSec >= NamePlateAnimTiming.TOTAL_SEC) {
+                activeAnimPlate = null
+                lastNamePlateKey = "OFF"
+                lastDrawnAnimHoldDone = false
+                if (showNamePlateForDrag) {
+                    applyOverlays(currentSettings, badgeFront)
+                } else {
+                    try {
+                        clearFilter(namePlateFilter)
+                    } catch (_: Throwable) {
+                    }
+                }
+                return
+            }
+
+            val inHold = elapsedSec >= (NamePlateAnimTiming.IN_SEC + 0.45f) &&
+                elapsedSec < (NamePlateAnimTiming.IN_SEC + NamePlateAnimTiming.HOLD_SEC)
+
+            try {
+                if (!inHold || !lastDrawnAnimHoldDone) {
+                    val bmp = overlayRenderer.drawAnimatedNamePlateBitmap(
+                        title = plate.title,
+                        subtitle = plate.subtitle,
+                        animElapsedSec = elapsedSec
+                    )
+                    namePlateFilter.setImage(bmp)
+                    placeFilter(namePlateFilter, currentSettings.nameX, currentSettings.nameY, 560f, 118f)
+                    lastDrawnAnimHoldDone = inHold
+                }
+            } catch (_: Throwable) {
+            }
+
+            // 30 FPS during IN/OUT/sheen; chill 100ms check during static 3.5s hold to save battery
+            val nextDelay = if (inHold) 100L else 33L
+            overlayHandler.postDelayed(this, nextDelay)
+        }
+    }
+
+    fun triggerNamePlate(item: NamePlateItem) {
+        if (released || !currentSettings.showNamePlate) return
+        activeAnimPlate = item
+        animStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+        lastDrawnAnimHoldDone = false
+        lastNamePlateKey = "ANIM:${item.id}"
+        overlayHandler.removeCallbacks(namePlateAnimRunnable)
+        overlayHandler.post(namePlateAnimRunnable)
+    }
+
+    fun setDragModePreview(enabled: Boolean) {
+        if (showNamePlateForDrag == enabled) return
+        showNamePlateForDrag = enabled
+        overlayHandler.removeCallbacks(overlayApplyRunnable)
+        overlayHandler.post(overlayApplyRunnable)
     }
 
     fun setTickerPaused(paused: Boolean) {
@@ -347,13 +421,18 @@ class StreamEngine(
                 clearFilter(videoLogoFilter)
             }
 
-            // Name plate
-            if (settings.showNamePlate) {
-                val key = "ON:${settings.nameTitle}|${settings.nameSubtitle}"
+            // Name plate: shown dynamically during IN->3.5s->OUT animation OR statically while dragging
+            if (activeAnimPlate != null && settings.showNamePlate) {
+                placeFilter(namePlateFilter, settings.nameX, settings.nameY, 560f, 118f)
+            } else if (settings.showNamePlate && showNamePlateForDrag) {
+                val previewPlate = settings.namePlates.firstOrNull()
+                val title = previewPlate?.title ?: settings.nameTitle
+                val subtitle = previewPlate?.subtitle ?: settings.nameSubtitle
+                val key = "DRAG:$title|$subtitle"
                 if (key != lastNamePlateKey) {
                     lastNamePlateKey = key
                     namePlateFilter.setImage(
-                        overlayRenderer.drawNamePlateBitmap(settings.nameTitle, settings.nameSubtitle)
+                        overlayRenderer.drawNamePlateBitmap(title, subtitle)
                     )
                 }
                 placeFilter(namePlateFilter, settings.nameX, settings.nameY, 560f, 118f)
@@ -531,6 +610,7 @@ class StreamEngine(
 
     fun release() {
         released = true
+        activeAnimPlate = null
         desiredStreaming = false
         mainHandler.removeCallbacks(reconnectTick)
         tickerHandler.removeCallbacksAndMessages(null)

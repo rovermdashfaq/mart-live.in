@@ -46,6 +46,34 @@ class OverlayRenderer(private val context: Context) {
     private val timerCanvasB: Canvas by lazy { Canvas(timerBufferB) }
     private var useTimerBufferA = true
 
+    // Double-buffered reusable 720x152 bitmaps for smooth zero-allocation nameplate IN/OUT animation
+    private val npWidth = 720
+    private val npHeight = 152
+    private val npBufferA: Bitmap by lazy { Bitmap.createBitmap(npWidth, npHeight, Bitmap.Config.ARGB_8888) }
+    private val npBufferB: Bitmap by lazy { Bitmap.createBitmap(npWidth, npHeight, Bitmap.Config.ARGB_8888) }
+    private val npCanvasA: Canvas by lazy { Canvas(npBufferA) }
+    private val npCanvasB: Canvas by lazy { Canvas(npBufferB) }
+    private var useNpBufferA = true
+    private val npWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val npRedBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DF4252") }
+    private val npStripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D92534") }
+    private val npShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 0, 0, 0) }
+    private val npSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val npTitlePaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111111")
+            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.BOLD)
+            textSize = 42f
+        }
+    }
+    private val npSubPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.NORMAL)
+            textSize = 31f
+        }
+    }
+
     // Reusable ticker Paints & Path (zero allocations per frame)
     private val scale720 = VirtualCanvas.WIDTH / 1920f
     private val whiteBgPaint = Paint().apply { color = Color.WHITE }
@@ -278,26 +306,50 @@ class OverlayRenderer(private val context: Context) {
     }
 
     fun drawNamePlateBitmap(title: String, subtitle: String): Bitmap {
+        return drawAnimatedNamePlateBitmap(
+            title = title,
+            subtitle = subtitle,
+            animElapsedSec = com.mart.live.model.NamePlateAnimTiming.IN_SEC + 0.5f
+        )
+    }
+
+    /**
+     * Broadcast-grade animated lower-third matching the attached two-tier reference design.
+     * Uses zero-allocation double-buffered 720x152 bitmaps for silky smooth 30 FPS rendering.
+     *
+     * Timeline:
+     *   0.00..0.55s (IN):  Red stripe shoots vertically -> white card & bold title wipe/slide ->
+     *                      coral-crimson bar & subtitle wipe/settle -> subtle diagonal sheen sweep
+     *   0.55..4.05s (HOLD): Crisp 3.5-second on-air hold
+     *   4.05..4.55s (OUT): Bottom coral bar retracts -> white card retracts -> stripe shrinks out
+     */
+    fun drawAnimatedNamePlateBitmap(
+        title: String,
+        subtitle: String,
+        animElapsedSec: Float
+    ): Bitmap {
+        val out: Bitmap
+        val canvas: Canvas
+        if (useNpBufferA) {
+            out = npBufferA
+            canvas = npCanvasA
+        } else {
+            out = npBufferB
+            canvas = npCanvasB
+        }
+        useNpBufferA = !useNpBufferA
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+
+        val tInEnd = com.mart.live.model.NamePlateAnimTiming.IN_SEC
+        val tOutStart = tInEnd + com.mart.live.model.NamePlateAnimTiming.HOLD_SEC
+        val tTotal = com.mart.live.model.NamePlateAnimTiming.TOTAL_SEC
+        val t = animElapsedSec.coerceIn(0f, tTotal)
+        if (t >= tTotal) return out
+
         val safeTitle = title.ifBlank { "Presenter" }
         val safeSubtitle = subtitle.ifBlank { "MART Live News" }
 
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#111111")
-            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.BOLD)
-            textSize = 42f
-        }
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.NORMAL)
-            textSize = 31f
-        }
-
-        // Fixed clean canvas matching GL filter aspect ratio; bars dynamically hug text cleanly
-        val w = 720
-        val h = 152
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-
+        val w = npWidth.toFloat()
         val stripeW = 14f
         val topH = 74f
         val botTop = topH - 2f
@@ -305,70 +357,140 @@ class OverlayRenderer(private val context: Context) {
         val topY = 8f
         val botY = topY + botTop
 
-        // Auto-fit font size slightly if user enters very long Bangla/English text
+        // Auto-fit font size cleanly for long Bangla/English strings
+        npTitlePaint.textSize = 42f
         val maxTitleW = w - stripeW - 96f
-        while (titlePaint.measureText(safeTitle) > maxTitleW && titlePaint.textSize > 24f) {
-            titlePaint.textSize -= 2f
+        while (npTitlePaint.measureText(safeTitle) > maxTitleW && npTitlePaint.textSize > 24f) {
+            npTitlePaint.textSize -= 2f
         }
+        npSubPaint.textSize = 31f
         val maxSubW = w - 84f
-        while (subPaint.measureText(safeSubtitle) > maxSubW && subPaint.textSize > 20f) {
-            subPaint.textSize -= 2f
+        while (npSubPaint.measureText(safeSubtitle) > maxSubW && npSubPaint.textSize > 20f) {
+            npSubPaint.textSize -= 2f
         }
 
-        val titleTextW = titlePaint.measureText(safeTitle)
-        val subTextW = subPaint.measureText(safeSubtitle)
-
+        val titleTextW = npTitlePaint.measureText(safeTitle)
+        val subTextW = npSubPaint.measureText(safeSubtitle)
         val whiteRight = (stripeW + 32f + titleTextW + 52f).coerceIn(280f, w - 36f)
-        val redRight = (maxOf(whiteRight + 32f, 44f + subTextW + 54f)).coerceIn(330f, w - 8f)
+        val redRight = maxOf(whiteRight + 32f, 44f + subTextW + 54f).coerceIn(330f, w - 8f)
 
-        // Subtle shadow behind bottom bar for crisp readability on bright camera feeds
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(55, 0, 0, 0)
+        // Compute normalized animation factors (0 = hidden, 1 = fully visible)
+        val stripeP: Float
+        val whiteP: Float
+        val redP: Float
+        val titleAlphaP: Float
+        val subAlphaP: Float
+        val titleShiftX: Float
+        val subShiftX: Float
+        val sheenP: Float // -1 = inactive, 0..1 = sweep across
+
+        if (t < tInEnd) {
+            stripeP = easeOutCubic((t / 0.18f).coerceIn(0f, 1f))
+            whiteP = easeOutQuart(((t - 0.08f) / 0.34f).coerceIn(0f, 1f))
+            redP = easeOutQuart(((t - 0.20f) / 0.35f).coerceIn(0f, 1f))
+            titleAlphaP = easeOutCubic(((t - 0.16f) / 0.26f).coerceIn(0f, 1f))
+            subAlphaP = easeOutCubic(((t - 0.28f) / 0.26f).coerceIn(0f, 1f))
+            titleShiftX = (1f - whiteP) * -28f
+            subShiftX = (1f - redP) * -32f
+            sheenP = -1f
+        } else if (t < tOutStart) {
+            stripeP = 1f
+            whiteP = 1f
+            redP = 1f
+            titleAlphaP = 1f
+            subAlphaP = 1f
+            titleShiftX = 0f
+            subShiftX = 0f
+            // Subtle glossy sheen glides across once right after settling in (0.55..0.95s)
+            sheenP = if (t < tInEnd + 0.42f) (t - tInEnd) / 0.42f else -1f
+        } else {
+            val o = t - tOutStart
+            redP = 1f - easeInCubic((o / 0.24f).coerceIn(0f, 1f))
+            whiteP = 1f - easeInCubic(((o - 0.10f) / 0.26f).coerceIn(0f, 1f))
+            stripeP = 1f - easeInCubic(((o - 0.28f) / 0.22f).coerceIn(0f, 1f))
+            titleAlphaP = whiteP
+            subAlphaP = redP
+            titleShiftX = (1f - whiteP) * -24f
+            subShiftX = (1f - redP) * -28f
+            sheenP = -1f
         }
-        canvas.drawRoundRect(
-            RectF(2f, botY + 3f, redRight + 2f, botY + botH + 3f),
-            16f, 16f, shadowPaint
-        )
 
-        // 1. Bottom coral-crimson bar (rounded on all corners, wider than top white bar)
-        val redBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#DF4252")
-        }
-        canvas.drawRoundRect(
-            RectF(0f, botY, redRight, botY + botH),
-            16f, 16f, redBarPaint
-        )
-
-        // 2. Top white card (flat left edge, rounded top-right & bottom-right corners)
-        val whitePath = Path().apply {
-            val radii = floatArrayOf(
-                0f, 0f,     // top-left: sharp
-                18f, 18f,   // top-right: rounded
-                18f, 18f,   // bottom-right: rounded
-                0f, 0f      // bottom-left: sharp
+        // 1. Bottom coral-crimson bar (wipe left -> right + subtle vertical settle)
+        if (redP > 0.01f) {
+            val curRedRight = (redRight * redP).coerceAtLeast(16f)
+            val settleY = if (t < tInEnd) (1f - redP) * 10f else 0f
+            canvas.save()
+            canvas.clipRect(0f, botY - 2f, curRedRight + 4f, botY + botH + 8f)
+            npShadowPaint.alpha = (55 * redP).toInt()
+            canvas.drawRoundRect(
+                RectF(2f, botY + settleY + 3f, redRight + 2f, botY + settleY + botH + 3f),
+                16f, 16f, npShadowPaint
             )
-            addRoundRect(RectF(0f, topY, whiteRight, topY + topH), radii, Path.Direction.CW)
+            npRedBarPaint.alpha = (255 * redP.coerceAtLeast(0.3f).coerceAtMost(1f)).toInt()
+            canvas.drawRoundRect(
+                RectF(0f, botY + settleY, redRight, botY + settleY + botH),
+                16f, 16f, npRedBarPaint
+            )
+            npSubPaint.alpha = (255 * subAlphaP).toInt()
+            val subBase = botY + settleY + (botH / 2f) - (npSubPaint.descent() + npSubPaint.ascent()) / 2f
+            canvas.drawText(safeSubtitle, stripeW + 30f + subShiftX, subBase, npSubPaint)
+            canvas.restore()
         }
-        val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+
+        // 2. Top white card (flat left edge, rounded right corners, wipe reveal)
+        if (whiteP > 0.01f) {
+            val curWhiteRight = (whiteRight * whiteP).coerceAtLeast(stripeW)
+            canvas.save()
+            canvas.clipRect(0f, topY - 2f, curWhiteRight + 2f, topY + topH + 2f)
+            val whitePath = Path().apply {
+                val radii = floatArrayOf(0f, 0f, 18f, 18f, 18f, 18f, 0f, 0f)
+                addRoundRect(RectF(0f, topY, whiteRight, topY + topH), radii, Path.Direction.CW)
+            }
+            npWhitePaint.alpha = 255
+            canvas.drawPath(whitePath, npWhitePaint)
+            npTitlePaint.alpha = (255 * titleAlphaP).toInt()
+            val titleBase = topY + (topH / 2f) - (npTitlePaint.descent() + npTitlePaint.ascent()) / 2f
+            canvas.drawText(safeTitle, stripeW + 30f + titleShiftX, titleBase, npTitlePaint)
+            canvas.restore()
         }
-        canvas.drawPath(whitePath, whitePaint)
 
-        // 3. Flush vertical red accent stripe on the left edge of the white card
-        val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D92534")
+        // 3. Glossy light sheen sweep once settled IN
+        if (sheenP in 0f..1f) {
+            val sheenX = -100f + (redRight + 200f) * sheenP
+            npSheenPaint.shader = LinearGradient(
+                sheenX - 65f, topY,
+                sheenX + 65f, botY + botH,
+                intArrayOf(Color.TRANSPARENT, Color.argb(95, 255, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.save()
+            canvas.clipRect(stripeW, topY, whiteRight, topY + topH)
+            canvas.drawRect(stripeW, topY, whiteRight, topY + topH, npSheenPaint)
+            canvas.restore()
+            canvas.save()
+            canvas.clipRect(0f, botY, redRight, botY + botH)
+            canvas.drawRect(0f, botY, redRight, botY + botH, npSheenPaint)
+            canvas.restore()
         }
-        canvas.drawRect(0f, topY, stripeW, topY + topH, stripePaint)
 
-        // 4. Crisp text centered vertically inside each bar
-        val titleBase = topY + (topH / 2f) - (titlePaint.descent() + titlePaint.ascent()) / 2f
-        canvas.drawText(safeTitle, stripeW + 30f, titleBase, titlePaint)
-
-        val subBase = botY + (botH / 2f) - (subPaint.descent() + subPaint.ascent()) / 2f
-        canvas.drawText(safeSubtitle, stripeW + 30f, subBase, subPaint)
+        // 4. Vertical red accent stripe shoots from center -> full height (and shrinks out last)
+        if (stripeP > 0.01f) {
+            val centerY = topY + topH / 2f
+            val halfH = (topH / 2f) * stripeP
+            npStripePaint.alpha = (255 * stripeP.coerceAtLeast(0.4f).coerceAtMost(1f)).toInt()
+            canvas.drawRect(0f, centerY - halfH, stripeW, centerY + halfH, npStripePaint)
+        }
 
         return out
     }
+
+    private fun easeOutCubic(x: Float): Float = 1f - (1f - x) * (1f - x) * (1f - x)
+    private fun easeOutQuart(x: Float): Float {
+        val inv = 1f - x
+        return 1f - inv * inv * inv * inv
+    }
+    private fun easeInCubic(x: Float): Float = x * x * x
 
     /**
      * Exact replica of the attached Rover Bulletin HTML bottom bar (1920x1080 scaled to 1280x720):

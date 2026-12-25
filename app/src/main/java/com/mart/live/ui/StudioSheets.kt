@@ -28,12 +28,16 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.platform.LocalUriHandler
 import com.mart.live.model.BulletinLinkItem
 import com.mart.live.model.FirestoreAssetState
 import com.mart.live.model.FirestoreSyncStatus
+import com.mart.live.model.NamePlateItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -790,14 +794,21 @@ private fun FsStatusDot(label: String, loaded: Boolean, modifier: Modifier = Mod
 @Composable
 fun TickerNamePlateDialogSheet(
     settings: StudioSettings,
+    activeNamePlateId: String? = null,
     onUpdate: ((StudioSettings) -> StudioSettings) -> Unit,
+    onAddNamePlate: (String, String) -> Unit = { _, _ -> },
+    onUpdateNamePlate: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteNamePlate: (String) -> Unit = {},
+    onTriggerNamePlate: (NamePlateItem) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val nextThu = remember { BulletinClockCycle.getNextThursdayDateString() }
+    var newTitle by remember { mutableStateOf("") }
+    var newSubtitle by remember { mutableStateOf("") }
 
     StudioModalPanel(
-        title = "Bulletin Headlines & Timer Panel",
-        subtitle = "20s Timer / 10s Date Cycle • Supports Bangla (Kalpurush) & English",
+        title = "Headlines, Timer & Name Plates",
+        subtitle = "20s Timer / 10s Date • Animated Name Plates (IN → 3.5s → OUT)",
         onDismiss = onDismiss
     ) {
         Column(
@@ -970,33 +981,171 @@ fun TickerNamePlateDialogSheet(
             HorizontalDivider(color = StudioOutline)
 
             StudioToggleRow(
-                label = "Show Name Plate",
+                label = "Enable Animated Name Plates",
                 checked = settings.showNamePlate,
                 onCheckedChange = { c -> onUpdate { it.copy(showNamePlate = c) } }
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(Modifier.weight(1f)) {
-                    StudioTextField(
-                        value = settings.nameTitle,
-                        onValueChange = { v -> onUpdate { it.copy(nameTitle = v) } },
-                        label = "Name / Title",
-                        placeholder = "Presenter",
-                        mono = false,
-                        tag = "nameplate_title_input"
-                    )
+            Text(
+                text = "Each Name Plate gets its own trigger button in the studio dock (IN → 3.5s hold → OUT).",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextMuted
+            )
+
+            settings.namePlates.forEachIndexed { idx, plate ->
+                val isPlaying = activeNamePlateId == plate.id
+                Surface(
+                    color = StudioPanel,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            if (isPlaying) LiveCrimson else StudioOutline,
+                            RoundedCornerShape(12.dp)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Name Plate #${idx + 1}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isPlaying) LiveCrimson else StudioAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = { onTriggerNamePlate(plate) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isPlaying) LiveCrimson else TallyGreen.copy(alpha = 0.25f)
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .border(
+                                        1.dp,
+                                        if (isPlaying) LiveCrimson else TallyGreen,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .testTag("sheet_play_nameplate_$idx")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Animate ${plate.title}",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.size(4.dp))
+                                Text(
+                                    text = if (isPlaying) "ON AIR" else "Play 3.5s",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteNamePlate(plate.id) },
+                                modifier = Modifier.testTag("sheet_delete_nameplate_$idx")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete name plate",
+                                    tint = LiveCrimson.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                StudioTextField(
+                                    value = plate.title,
+                                    onValueChange = { v -> onUpdateNamePlate(plate.id, v, plate.subtitle) },
+                                    label = "Name / Title",
+                                    placeholder = "Presenter",
+                                    mono = false,
+                                    tag = "nameplate_title_$idx"
+                                )
+                            }
+                            Box(Modifier.weight(1f)) {
+                                StudioTextField(
+                                    value = plate.subtitle,
+                                    onValueChange = { v -> onUpdateNamePlate(plate.id, plate.title, v) },
+                                    label = "Subtitle / Role",
+                                    placeholder = "MART Live News",
+                                    mono = false,
+                                    tag = "nameplate_subtitle_$idx"
+                                )
+                            }
+                        }
+                    }
                 }
-                Box(Modifier.weight(1f)) {
-                    StudioTextField(
-                        value = settings.nameSubtitle,
-                        onValueChange = { v -> onUpdate { it.copy(nameSubtitle = v) } },
-                        label = "Subtitle / Channel",
-                        placeholder = "MART Live News",
-                        mono = false,
-                        tag = "nameplate_subtitle_input"
+            }
+
+            // Add New Name Plate section
+            Surface(
+                color = StudioPanelElevated,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, StudioAmber.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "+ Add New Name Plate",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = StudioAmber
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            StudioTextField(
+                                value = newTitle,
+                                onValueChange = { newTitle = it },
+                                label = "Name / Title",
+                                placeholder = "e.g. Guest Name",
+                                mono = false,
+                                tag = "new_nameplate_title_input"
+                            )
+                        }
+                        Box(Modifier.weight(1f)) {
+                            StudioTextField(
+                                value = newSubtitle,
+                                onValueChange = { newSubtitle = it },
+                                label = "Subtitle / Role",
+                                placeholder = "e.g. Designation",
+                                mono = false,
+                                tag = "new_nameplate_subtitle_input"
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            onAddNamePlate(newTitle, newSubtitle)
+                            newTitle = ""
+                            newSubtitle = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = LiveCrimson),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("add_nameplate_confirm_btn")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
+                        Spacer(Modifier.size(6.dp))
+                        Text("Add Name Plate Button", color = Color.White)
+                    }
                 }
             }
         }
