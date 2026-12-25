@@ -10,6 +10,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+val KalpurushFamily = FontFamily(
+    Font(R.font.kalpurush, FontWeight.Normal),
+    Font(R.font.kalpurush, FontWeight.Medium),
+    Font(R.font.kalpurush, FontWeight.SemiBold),
+    Font(R.font.kalpurush, FontWeight.Bold)
+)
+
 val HindSiliguriFamily = FontFamily(
     Font(R.font.hind_siliguri, FontWeight.Normal),
     Font(R.font.hind_siliguri, FontWeight.Medium),
@@ -38,7 +45,12 @@ object StudioFonts {
         val loaded = try {
             Typeface.createFromAsset(context.assets, "fonts/Kalpurush.ttf")
         } catch (_: Throwable) {
-            Typeface.DEFAULT_BOLD
+            try {
+                androidx.core.content.res.ResourcesCompat.getFont(context, R.font.kalpurush)
+                    ?: Typeface.DEFAULT
+            } catch (_: Throwable) {
+                Typeface.DEFAULT
+            }
         }
         cachedKalpurush = loaded
         return loaded

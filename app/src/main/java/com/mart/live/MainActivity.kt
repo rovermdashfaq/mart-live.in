@@ -20,6 +20,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.mart.live.graphics.OverlayRenderer
 import com.mart.live.model.CameraSourceType
 import com.mart.live.model.StudioSheet
@@ -59,6 +66,12 @@ class MainActivity : ComponentActivity() {
             },
             onRecordFinished = { path ->
                 runOnUiThread { viewModel.onRecordingSaved(path) }
+            },
+            onFpsUpdated = { fps ->
+                viewModel.updateLiveFps(fps)
+            },
+            onAbrTargetUpdated = { targetKbps ->
+                viewModel.updateAbrTarget(targetKbps)
             }
         )
 
@@ -95,6 +108,49 @@ class MainActivity : ComponentActivity() {
                         overlayRenderer.clearCacheFor(uri.toString())
                         viewModel.setMediaUri(pendingPickTarget, uri.toString())
                         viewModel.showToast("Image updated")
+                    }
+                }
+
+                // Zero-permission SAF Backup Export (.json)
+                val exportBackupLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/json")
+                ) { uri ->
+                    if (uri != null) {
+                        val json = viewModel.exportSafeConfigJson()
+                        lifecycleScope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    contentResolver.openOutputStream(uri)?.use { out ->
+                                        out.write(json.toByteArray(Charsets.UTF_8))
+                                    } ?: error("Unable to open destination file")
+                                }.isSuccess
+                            }
+                            viewModel.showToast(
+                                if (ok) "Backup file saved (Stream Key excluded)"
+                                else "Failed to save backup file"
+                            )
+                        }
+                    }
+                }
+
+                // Zero-permission SAF Backup Import (.json)
+                val importBackupLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        lifecycleScope.launch {
+                            val contentResult = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    contentResolver.openInputStream(uri)?.use { input ->
+                                        input.bufferedReader(Charsets.UTF_8).readText()
+                                    } ?: error("Unable to read backup file")
+                                }
+                            }
+                            contentResult.fold(
+                                onSuccess = { raw -> viewModel.importConfigJson(raw) },
+                                onFailure = { viewModel.showToast("Failed to read backup file") }
+                            )
+                        }
                     }
                 }
 
@@ -265,7 +321,32 @@ class MainActivity : ComponentActivity() {
                         SettingsDialogSheet(
                             settings = state.settings,
                             firestoreState = state.firestoreState,
+                            liveBitrateKbps = state.liveBitrateKbps,
+                            liveFps = state.liveFps,
+                            abrTargetBitrateKbps = state.abrTargetBitrateKbps,
+                            isStreaming = state.isStreamingOrConnecting,
                             onUpdate = { transform -> viewModel.updateSettings(transform) },
+                            onApplyPreset = { preset -> viewModel.applyBroadcastPreset(preset) },
+                            onRequestKeyframe = {
+                                streamEngine.requestKeyframe()
+                                viewModel.showToast("IDR keyframe requested")
+                            },
+                            onExportConfig = {
+                                val json = viewModel.exportSafeConfigJson()
+                                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("MART Live Config", json))
+                                viewModel.showToast("Backup JSON copied (Stream Key excluded)")
+                            },
+                            onExportBackupFile = {
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                exportBackupLauncher.launch("mart_live_backup_$stamp.json")
+                            },
+                            onImportBackupFile = {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            onImportConfigJson = { rawJson ->
+                                viewModel.importConfigJson(rawJson)
+                            },
                             onSyncFirestore = { viewModel.syncFromFirestore(manual = true) },
                             onResetPositions = { viewModel.resetOverlayPositions() },
                             onDismiss = { viewModel.closeSheet() }
@@ -328,6 +409,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         streamEngine.setTickerPaused(false)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN && ::streamEngine.isInitialized) {
+            streamEngine.onTrimMemory()
+        }
     }
 
     override fun onDestroy() {

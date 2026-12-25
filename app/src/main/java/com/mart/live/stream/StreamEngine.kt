@@ -2,6 +2,8 @@ package com.mart.live.stream
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
@@ -33,7 +35,9 @@ class StreamEngine(
     private val onStatusChanged: (StreamStatus, String) -> Unit,
     private val onBitrateUpdated: (Int) -> Unit,
     private val onReconnectCountdown: (attempt: Int, secondsLeft: Int) -> Unit,
-    private val onRecordFinished: (String) -> Unit
+    private val onRecordFinished: (String) -> Unit,
+    private val onFpsUpdated: (Int) -> Unit = {},
+    private val onAbrTargetUpdated: (Int) -> Unit = {}
 ) : ConnectChecker {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -80,11 +84,38 @@ class StreamEngine(
     private var lastNamePlateKey = ""
     private var lastBulletinKey = ""
 
-    // Animated Name Plate state (runs at 30 FPS ONLY while playing IN -> 3.5s HOLD -> OUT)
+    // Animated Name Plate state (runs at 30 FPS ONLY while playing IN -> HOLD -> OUT)
     @Volatile private var activeAnimPlate: NamePlateItem? = null
     @Volatile private var animStartElapsedMs: Long = 0L
+    @Volatile private var animHoldSec: Float = NamePlateAnimTiming.HOLD_SEC
     @Volatile private var showNamePlateForDrag = false
     private var lastDrawnAnimHoldDone = false
+
+    // Adaptive Bitrate (ABR) & live encoder state
+    private var lastAppliedVideoBitrateKbps = 0
+    private var lastAppliedMicGain = -1f
+    private var lastEncoderSignature = ""
+    private var abrTargetKbps = 0
+    private var abrLowStreak = 0
+    private var abrHealthyStreak = 0
+    private var abrLastChangeMs = 0L
+
+    // Network auto-recovery callback (triggers immediate reconnect when Wi-Fi/4G returns)
+    private var networkCallbackRegistered = false
+    private val connectivityManager by lazy {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            mainHandler.post {
+                if (!released && desiredStreaming && genericStream?.isStreaming == false && reconnectCountdown > 1) {
+                    reconnectCountdown = 0
+                    mainHandler.removeCallbacks(reconnectTick)
+                    mainHandler.post(reconnectTick)
+                }
+            }
+        }
+    }
 
     private val reconnectTick = object : Runnable {
         override fun run() {
@@ -122,8 +153,8 @@ class StreamEngine(
                 textX1 -= scrollAmount
                 textX2 -= scrollAmount * 0.9f
 
-                val w1 = overlayRenderer.measureHeadlineWidth(settings.tickerText, isTopRow = true)
-                val w2 = overlayRenderer.measureHeadlineWidth(settings.title2Text, isTopRow = false)
+                val w1 = overlayRenderer.measureHeadlineWidth(settings.tickerText, isTopRow = true, fontScale = settings.headline1Scale)
+                val w2 = overlayRenderer.measureHeadlineWidth(settings.title2Text, isTopRow = false, fontScale = settings.headline2Scale)
                 if (textX1 < -w1 - 34f) textX1 = VirtualCanvas.WIDTH + 34f
                 if (textX2 < -w2 - 34f) textX2 = VirtualCanvas.WIDTH + 34f
 
@@ -140,7 +171,9 @@ class StreamEngine(
                         timerCycle = cycle,
                         bulletinLabel = if (settings.bulletinMode) settings.bulletinHeadline.ifBlank { "BULLETIN" } else "BULLETIN",
                         drawBoxes = !hasCustomLayers,
-                        drawTimer = !hasCustomLayers
+                        drawTimer = !hasCustomLayers,
+                        headline1Scale = settings.headline1Scale,
+                        headline2Scale = settings.headline2Scale
                     )
                     tickerFilter.setImage(bmp)
                     if (hasCustomLayers) {
@@ -154,7 +187,12 @@ class StreamEngine(
                 }
             }
             if (!released) {
-                tickerHandler.postDelayed(this, 66L) // ~15 FPS zero-alloc double-buffered ticker
+                val frameDelayMs = when (settings.tickerFps) {
+                    60 -> 17L
+                    15 -> 66L
+                    else -> 33L
+                }
+                tickerHandler.postDelayed(this, frameDelayMs)
             }
         }
     }
@@ -176,7 +214,9 @@ class StreamEngine(
             }
             val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - animStartElapsedMs) / 1000f)
                 .coerceAtLeast(0f)
-            if (elapsedSec >= NamePlateAnimTiming.TOTAL_SEC) {
+            val hold = animHoldSec
+            val totalSec = NamePlateAnimTiming.totalSec(hold)
+            if (elapsedSec >= totalSec) {
                 activeAnimPlate = null
                 lastNamePlateKey = "OFF"
                 lastDrawnAnimHoldDone = false
@@ -192,14 +232,15 @@ class StreamEngine(
             }
 
             val inHold = elapsedSec >= (NamePlateAnimTiming.IN_SEC + 0.45f) &&
-                elapsedSec < (NamePlateAnimTiming.IN_SEC + NamePlateAnimTiming.HOLD_SEC)
+                elapsedSec < (NamePlateAnimTiming.IN_SEC + hold)
 
             try {
                 if (!inHold || !lastDrawnAnimHoldDone) {
                     val bmp = overlayRenderer.drawAnimatedNamePlateBitmap(
                         title = plate.title,
                         subtitle = plate.subtitle,
-                        animElapsedSec = elapsedSec
+                        animElapsedSec = elapsedSec,
+                        holdSec = hold
                     )
                     namePlateFilter.setImage(bmp)
                     placeFilter(namePlateFilter, currentSettings.nameX, currentSettings.nameY, 560f, 118f)
@@ -208,7 +249,7 @@ class StreamEngine(
             } catch (_: Throwable) {
             }
 
-            // 30 FPS during IN/OUT/sheen; chill 100ms check during static 3.5s hold to save battery
+            // 30 FPS during IN/OUT/sheen; chill 100ms check during static hold to save battery
             val nextDelay = if (inHold) 100L else 33L
             overlayHandler.postDelayed(this, nextDelay)
         }
@@ -217,6 +258,7 @@ class StreamEngine(
     fun triggerNamePlate(item: NamePlateItem) {
         if (released || !currentSettings.showNamePlate) return
         activeAnimPlate = item
+        animHoldSec = currentSettings.namePlateHoldSec.coerceIn(1.5f, 10.0f)
         animStartElapsedMs = android.os.SystemClock.elapsedRealtime()
         lastDrawnAnimHoldDone = false
         lastNamePlateKey = "ANIM:${item.id}"
@@ -240,16 +282,31 @@ class StreamEngine(
         currentSettings = settings
         genericStream?.let { return it }
         val stream = GenericStream(context, this, Camera2Source(context), MicrophoneSource())
+        stream.setFpsListener { fps ->
+            mainHandler.post { onFpsUpdated(fps) }
+        }
         genericStream = stream
+        registerNetworkCallbackIfNeeded()
         tickerHandler.removeCallbacks(tickerRunnable)
         tickerHandler.post(tickerRunnable)
         return stream
     }
 
+    private fun registerNetworkCallbackIfNeeded() {
+        if (networkCallbackRegistered) return
+        try {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
     fun attachSurface(holder: SurfaceHolder, settings: StudioSettings) {
         currentSettings = settings
+        val surface = holder.surface
+        if (surface == null || !surface.isValid) return
         val stream = ensureInitialized(settings)
-        activeSurface = holder.surface
+        activeSurface = surface
         val width = holder.surfaceFrame.width().takeIf { it > 0 } ?: 1280
         val height = holder.surfaceFrame.height().takeIf { it > 0 } ?: 720
         lastSurfaceW = width
@@ -258,7 +315,7 @@ class StreamEngine(
         try {
             if (!stream.isOnPreview) {
                 prepareEncoders(stream, settings)
-                stream.startPreview(holder.surface, width, height)
+                stream.startPreview(surface, width, height)
                 attachFiltersIfNeeded(stream)
                 applyOverlays(settings, badgeFront)
             }
@@ -268,10 +325,14 @@ class StreamEngine(
     }
 
     fun surfaceChanged(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
         lastSurfaceW = width
         lastSurfaceH = height
         try {
-            genericStream?.getGlInterface()?.setPreviewResolution(width, height)
+            val stream = genericStream ?: return
+            if (stream.isOnPreview) {
+                stream.getGlInterface().setPreviewResolution(width, height)
+            }
         } catch (_: Throwable) {
         }
     }
@@ -284,22 +345,73 @@ class StreamEngine(
         }
     }
 
+    private fun encoderSignature(s: StudioSettings): String =
+        "${s.videoWidth}x${s.videoHeight}@${s.videoFps}|g${s.iFrameIntervalSec}|b${s.videoBitrateKbps}|a${s.audioSampleRate}/${s.audioStereo}/${s.audioBitrateKbps}/${s.echoCanceler}/${s.noiseSuppressor}|bt${s.forceBt709Color}|fl${s.forceFpsLimit}"
+
     private fun prepareEncoders(stream: GenericStream, settings: StudioSettings) {
-        val videoOk = stream.prepareVideo(
-            1280,
-            720,
-            settings.videoBitrateKbps * 1000,
-            30,
-            2,
-            0
-        )
-        val audioOk = stream.prepareAudio(
-            44100,
-            true,
-            settings.audioBitrateKbps * 1000
-        )
+        val safeW = settings.videoWidth.coerceIn(640, 1920)
+        val safeH = settings.videoHeight.coerceIn(360, 1080)
+        val safeFps = settings.videoFps.coerceIn(15, 60)
+        val safeGop = settings.iFrameIntervalSec.coerceIn(1, 5)
+        val safeBitrate = settings.videoBitrateKbps.coerceIn(600, 10000)
+
+        var videoOk = try {
+            stream.prepareVideo(
+                safeW,
+                safeH,
+                safeBitrate * 1000,
+                safeFps,
+                safeGop,
+                0
+            )
+        } catch (_: Throwable) {
+            false
+        }
+        // Safe fallback to 1280x720@30 if device/emulator rejects higher encoder profile
+        if (!videoOk && (safeW != 1280 || safeH != 720 || safeFps != 30)) {
+            videoOk = try {
+                stream.prepareVideo(1280, 720, 2_500_000, 30, 2, 0)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        // Must run AFTER prepareVideo so getVideoEncoder().getFps() reflects the configured FPS
+        try {
+            stream.forceFpsLimit(settings.forceFpsLimit)
+            stream.forceBt709Color(settings.forceBt709Color)
+        } catch (_: Throwable) {
+        }
+        val audioOk = try {
+            stream.prepareAudio(
+                settings.audioSampleRate,
+                settings.audioStereo,
+                settings.audioBitrateKbps.coerceIn(48, 256) * 1000,
+                settings.echoCanceler,
+                settings.noiseSuppressor
+            )
+        } catch (_: Throwable) {
+            false
+        }
+        applyMicrophoneGain(stream, settings.micGain)
+        lastAppliedVideoBitrateKbps = safeBitrate
+        abrTargetKbps = safeBitrate
+        lastEncoderSignature = encoderSignature(settings)
         if (!videoOk || !audioOk) {
-            onStatusChanged(StreamStatus.ERROR, "Encoder setup failed")
+            onStatusChanged(StreamStatus.ERROR, "Encoder setup failed (${safeW}x${safeH}@${safeFps})")
+        }
+    }
+
+    private fun applyMicrophoneGain(stream: GenericStream, gain: Float) {
+        try {
+            val audio = stream.audioSource
+            if (audio is MicrophoneSource) {
+                val clamped = gain.coerceIn(0f, 2.5f)
+                if (kotlin.math.abs(clamped - lastAppliedMicGain) > 0.01f) {
+                    audio.microphoneVolume = clamped
+                    lastAppliedMicGain = clamped
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -327,6 +439,19 @@ class StreamEngine(
     fun updateSettings(settings: StudioSettings, showBadgeFront: Boolean, assetVersion: Int = 0) {
         currentSettings = settings
         badgeFront = showBadgeFront
+        genericStream?.let { stream ->
+            applyMicrophoneGain(stream, settings.micGain)
+            if (stream.isStreaming && settings.videoBitrateKbps != lastAppliedVideoBitrateKbps) {
+                try {
+                    val targetKbps = settings.videoBitrateKbps.coerceIn(600, 10000)
+                    stream.setVideoBitrateOnFly(targetKbps * 1000)
+                    lastAppliedVideoBitrateKbps = targetKbps
+                    abrTargetKbps = targetKbps
+                    onAbrTargetUpdated(targetKbps)
+                } catch (_: Throwable) {
+                }
+            }
+        }
         if (assetVersion != currentAssetVersion) {
             currentAssetVersion = assetVersion
             lastBulletinKey = ""
@@ -338,6 +463,17 @@ class StreamEngine(
         // Coalesce rapid drag/slider events onto background thread so UI never drops frames
         overlayHandler.removeCallbacks(overlayApplyRunnable)
         overlayHandler.postDelayed(overlayApplyRunnable, 16L)
+    }
+
+    fun requestKeyframe() {
+        try {
+            genericStream?.let { if (it.isStreaming) it.requestKeyframe() }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun onTrimMemory() {
+        overlayRenderer.clearAllCache()
     }
 
     private fun applyOverlays(settings: StudioSettings, showBadgeFront: Boolean) {
@@ -389,12 +525,13 @@ class StreamEngine(
                 clearFilter(logo2Filter)
             }
 
-            // Flipping badge
+            // Flipping badge: if Channel Name is provided, show ONLY the LIVE indicator
             if (settings.showBadge) {
-                val key = "ON:${settings.badgeUri}:$showBadgeFront"
+                val effectiveFront = if (settings.channelName.isNotBlank()) false else showBadgeFront
+                val key = "ON:${settings.badgeUri}:$effectiveFront"
                 if (key != lastBadgeKey) {
                     lastBadgeKey = key
-                    badgeFilter.setImage(overlayRenderer.drawBadgeBitmap(settings.badgeUri, showBadgeFront))
+                    badgeFilter.setImage(overlayRenderer.drawBadgeBitmap(settings.badgeUri, effectiveFront))
                 }
                 placeFilter(badgeFilter, settings.badgeX, settings.badgeY, settings.badgeSize, settings.badgeSize)
             } else if (lastBadgeKey != "OFF") {
@@ -514,9 +651,15 @@ class StreamEngine(
     private fun startInternalStream(target: String) {
         val stream = ensureInitialized(currentSettings)
         if (!stream.isStreaming) {
-            if (!stream.isOnPreview) {
+            val sig = encoderSignature(currentSettings)
+            if (!stream.isOnPreview || sig != lastEncoderSignature) {
                 prepareEncoders(stream, currentSettings)
             }
+            abrLowStreak = 0
+            abrHealthyStreak = 0
+            abrTargetKbps = currentSettings.videoBitrateKbps
+            abrLastChangeMs = android.os.SystemClock.elapsedRealtime()
+            onAbrTargetUpdated(abrTargetKbps)
             stream.startStream(target)
         }
     }
@@ -601,8 +744,20 @@ class StreamEngine(
             onStatusChanged(StreamStatus.ERROR, reason)
             return
         }
+        val maxAttempts = currentSettings.maxReconnectAttempts
+        if (maxAttempts > 0 && reconnectAttempt >= maxAttempts) {
+            desiredStreaming = false
+            onStatusChanged(StreamStatus.ERROR, "Reconnect limit reached ($maxAttempts): $reason")
+            return
+        }
         reconnectAttempt++
-        reconnectCountdown = currentSettings.reconnectDelaySec.coerceAtLeast(2)
+        val baseDelay = currentSettings.reconnectDelaySec.coerceAtLeast(2)
+        reconnectCountdown = if (currentSettings.exponentialBackoff) {
+            val multiplier = Math.pow(1.5, (reconnectAttempt - 1).coerceAtMost(6).toDouble())
+            (baseDelay * multiplier).toInt().coerceAtMost(60)
+        } else {
+            baseDelay
+        }
         onStatusChanged(StreamStatus.RECONNECTING, "Reconnecting ($reconnectAttempt): $reason")
         mainHandler.removeCallbacks(reconnectTick)
         mainHandler.post(reconnectTick)
@@ -612,6 +767,13 @@ class StreamEngine(
         released = true
         activeAnimPlate = null
         desiredStreaming = false
+        if (networkCallbackRegistered) {
+            try {
+                connectivityManager?.unregisterNetworkCallback(networkCallback)
+            } catch (_: Throwable) {
+            }
+            networkCallbackRegistered = false
+        }
         mainHandler.removeCallbacks(reconnectTick)
         tickerHandler.removeCallbacksAndMessages(null)
         overlayHandler.removeCallbacksAndMessages(null)
@@ -644,8 +806,12 @@ class StreamEngine(
     override fun onConnectionSuccess() {
         reconnectAttempt = 0
         mainHandler.removeCallbacks(reconnectTick)
+        val s = currentSettings
         mainHandler.post {
-            onStatusChanged(StreamStatus.LIVE, "YouTube Live active (720p)")
+            onStatusChanged(
+                StreamStatus.LIVE,
+                "YouTube Live active (${s.videoHeight}p@${s.videoFps})"
+            )
         }
     }
 
@@ -656,8 +822,46 @@ class StreamEngine(
     }
 
     override fun onNewBitrate(bitrate: Long) {
+        val kbps = (bitrate / 1000L).toInt()
+        val s = currentSettings
+        val stream = genericStream
+        if (s.adaptiveBitrate && stream != null && stream.isStreaming && abrTargetKbps > 0) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val configuredMax = s.videoBitrateKbps.coerceAtLeast(800)
+            if (kbps in 1 until (abrTargetKbps * 0.65f).toInt()) {
+                abrLowStreak++
+                abrHealthyStreak = 0
+                if (abrLowStreak >= 3 && now - abrLastChangeMs > 6000L && abrTargetKbps > 800) {
+                    val nextKbps = (abrTargetKbps * 0.8f).toInt().coerceAtLeast(800)
+                    try {
+                        stream.setVideoBitrateOnFly(nextKbps * 1000)
+                        abrTargetKbps = nextKbps
+                        lastAppliedVideoBitrateKbps = nextKbps
+                        abrLastChangeMs = now
+                        abrLowStreak = 0
+                        mainHandler.post { onAbrTargetUpdated(nextKbps) }
+                    } catch (_: Throwable) {
+                    }
+                }
+            } else if (kbps >= (abrTargetKbps * 0.9f).toInt()) {
+                abrLowStreak = 0
+                abrHealthyStreak++
+                if (abrHealthyStreak >= 6 && now - abrLastChangeMs > 10000L && abrTargetKbps < configuredMax) {
+                    val nextKbps = (abrTargetKbps + 300).coerceAtMost(configuredMax)
+                    try {
+                        stream.setVideoBitrateOnFly(nextKbps * 1000)
+                        abrTargetKbps = nextKbps
+                        lastAppliedVideoBitrateKbps = nextKbps
+                        abrLastChangeMs = now
+                        abrHealthyStreak = 0
+                        mainHandler.post { onAbrTargetUpdated(nextKbps) }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
         mainHandler.post {
-            onBitrateUpdated((bitrate / 1000L).toInt())
+            onBitrateUpdated(kbps)
         }
     }
 

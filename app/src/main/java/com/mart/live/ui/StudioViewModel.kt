@@ -206,6 +206,54 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(liveBitrateKbps = kbps) }
     }
 
+    fun updateLiveFps(fps: Int) {
+        _uiState.update { it.copy(liveFps = fps) }
+    }
+
+    fun updateAbrTarget(targetKbps: Int) {
+        _uiState.update { it.copy(abrTargetBitrateKbps = targetKbps) }
+    }
+
+    fun applyBroadcastPreset(preset: com.mart.live.model.BroadcastPreset) {
+        updateSettings {
+            it.copy(
+                videoWidth = preset.width,
+                videoHeight = preset.height,
+                videoBitrateKbps = preset.bitrateKbps,
+                videoFps = preset.fps,
+                audioBitrateKbps = preset.audioBitrateKbps
+            )
+        }
+        showToast("Preset applied: ${preset.label}")
+    }
+
+    fun exportSafeConfigJson(): String = prefs.exportSafeConfigJson(_uiState.value.settings)
+
+    fun importConfigJson(rawJson: String): Boolean {
+        val result = prefs.importConfigJson(rawJson, _uiState.value.settings)
+        return result.fold(
+            onSuccess = { restored ->
+                saveSettingsJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        settings = restored,
+                        activeNamePlateId = null,
+                        activeNamePlateProgress = 0f,
+                        toastMessage = "Settings backup imported (Stream Key kept)"
+                    )
+                }
+                viewModelScope.launch(Dispatchers.IO) {
+                    prefs.saveSettings(restored)
+                }
+                true
+            },
+            onFailure = { err ->
+                showToast(err.message ?: "Invalid backup JSON")
+                false
+            }
+        )
+    }
+
     fun updateReconnectCountdown(attempt: Int, secondsLeft: Int) {
         _uiState.update {
             it.copy(
@@ -326,7 +374,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         namePlateAnimJob?.cancel()
         val startMs = System.currentTimeMillis()
-        val totalMs = (NamePlateAnimTiming.TOTAL_SEC * 1000f).toLong()
+        val totalMs = (NamePlateAnimTiming.totalSec(_uiState.value.settings.namePlateHoldSec) * 1000f).toLong()
         _uiState.update { it.copy(activeNamePlateId = item.id, activeNamePlateProgress = 0f) }
         namePlateAnimJob = viewModelScope.launch {
             while (true) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -97,6 +98,7 @@ import com.mart.live.model.VirtualCanvas
 import com.mart.live.ui.theme.JetBrainsMonoFamily
 import com.mart.live.ui.theme.LiveCrimson
 import com.mart.live.ui.theme.StudioAmber
+import com.mart.live.ui.theme.StudioCyan
 import com.mart.live.ui.theme.StudioObsidian
 import com.mart.live.ui.theme.StudioOutline
 import com.mart.live.ui.theme.StudioPanel
@@ -104,6 +106,7 @@ import com.mart.live.ui.theme.StudioSlate
 import com.mart.live.ui.theme.TallyGreen
 import com.mart.live.ui.theme.TextIce
 import com.mart.live.ui.theme.TextMuted
+import com.mart.live.ui.theme.TextSubtle
 import com.mart.live.util.NetworkUtils
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CloudDone
@@ -144,13 +147,26 @@ fun StudioScreen(
             state.settings.chromaLayers.getOrNull(2)?.let { it.enabled && it.imageUri.isNotBlank() } == true
         )
 
+    val monitorBorderColor by animateColorAsState(
+        targetValue = when (state.streamStatus) {
+            StreamStatus.LIVE -> LiveCrimson
+            StreamStatus.RECONNECTING, StreamStatus.CONNECTING -> StudioAmber.copy(alpha = 0.8f)
+            else -> StudioOutline.copy(alpha = 0.65f)
+        },
+        label = "monitor_tally_border"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioObsidian)
-            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
+            .windowInsetsPadding(
+                WindowInsets.displayCutout
+                    .union(WindowInsets.navigationBars)
+                    .union(WindowInsets.statusBars)
+            )
     ) {
-        // 1. Slim Top Tally Bar (sits cleanly ABOVE the 16:9 video — never covers Live/READY/DB artwork)
+        // 1. Minimal Pro Broadcast Top Header Bar (sits cleanly ABOVE the 16:9 monitor)
         TopTallyBar(
             state = state,
             onToggleMute = onToggleMute,
@@ -158,22 +174,116 @@ fun StudioScreen(
             onToggleEditOverlays = onToggleEditOverlays,
             onSyncFirestore = onSyncFirestore
         )
-
-        // 2. Centered Exact 16:9 Program Monitor (matches YouTube Live / MP4 output 1:1)
         Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(StudioOutline.copy(alpha = 0.6f))
+        )
+
+        // 2. Main Studio Console: LEFT RAIL | Centered Exact 16:9 Program Monitor | RIGHT RAIL
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(Color.Black),
-            contentAlignment = Alignment.Center
+                .background(Color(0xFF04060A))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-                    .clipToBounds()
-                    .background(StudioObsidian)
-            ) {
+            val railWidth = if (maxWidth < 740.dp) 108.dp else 124.dp
+            Row(modifier = Modifier.fillMaxSize()) {
+                // LEFT RAIL: Broadcast & Source Controls
+                LeftStudioRail(
+                    state = state,
+                    onToggleLive = onToggleLive,
+                    onToggleRecord = onToggleRecord,
+                    onOpenSheet = onOpenSheet,
+                    onOpenCameraMode = onOpenCameraMode,
+                    modifier = Modifier
+                        .width(railWidth)
+                        .fillMaxHeight()
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(StudioOutline.copy(alpha = 0.6f))
+                )
+
+                // CENTER STAGE: Program Monitor Surround Frame (does NOT alter inner 16:9 output)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(Color(0xFF04060A))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Subtle outside-canvas PGM indicator bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when (state.streamStatus) {
+                                            StreamStatus.LIVE -> LiveCrimson
+                                            StreamStatus.CONNECTING, StreamStatus.RECONNECTING -> StudioAmber
+                                            else -> TallyGreen
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = "PGM • ${state.activeCamera.labelBn.uppercase()}",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.8.sp,
+                                color = TextSubtle,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = "${state.settings.videoWidth}×${state.settings.videoHeight} • ${state.settings.videoFps}fps",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.5.sp,
+                            color = TextSubtle,
+                            maxLines = 1
+                        )
+                    }
+
+                    // Exact unclipped 16:9 Program Monitor container
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val availW = (maxWidth - 2.dp).coerceAtLeast(160.dp)
+                        val availH = (maxHeight - 2.dp).coerceAtLeast(90.dp)
+                        val monW = minOf(availW, availH * (16f / 9f))
+                        val monH = monW * (9f / 16f)
+
+                        Box(
+                            modifier = Modifier
+                                .width(monW)
+                                .height(monH)
+                                .border(
+                                    width = if (state.streamStatus == StreamStatus.LIVE) 1.5.dp else 1.dp,
+                                    color = monitorBorderColor
+                                )
+                                .clipToBounds()
+                                .background(StudioObsidian)
+                        ) {
                 if (state.hasPermissions) {
                     // Live GL SurfaceView already draws Camera + Layer 1 + Headlines + Layer 2 + Layer 3 + Timer + Logos + Badge + NamePlate.
                     // ZERO duplicate Compose images/text are drawn on top so there is NEVER any ghosting or double logo!
@@ -227,6 +337,8 @@ fun StudioScreen(
                                 timerCycleFlow = timerCycleFlow,
                                 drawBoxes = !hasFirestoreLayer2Or3,
                                 drawTimer = !hasFirestoreLayer2Or3,
+                                headline1Scale = state.settings.headline1Scale,
+                                headline2Scale = state.settings.headline2Scale,
                                 onClick = { onOpenSheet(StudioSheet.TICKER) }
                             )
                         }
@@ -270,19 +382,29 @@ fun StudioScreen(
                         onSelectOverlay = onSelectOverlay
                     )
                 }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(StudioOutline.copy(alpha = 0.6f))
+                )
+
+                // RIGHT RAIL: Overlay media & animated Name Plate triggers
+                RightStudioRail(
+                    state = state,
+                    onPickMedia = onPickMedia,
+                    onOpenSheet = onOpenSheet,
+                    onTriggerNamePlate = onTriggerNamePlate,
+                    modifier = Modifier
+                        .width(railWidth)
+                        .fillMaxHeight()
+                )
             }
         }
-
-        // 3. Slim Bottom Director Dock (sits cleanly BELOW the 16:9 video — never covers the ticker bar!)
-        BottomDirectorDock(
-            state = state,
-            onToggleLive = onToggleLive,
-            onToggleRecord = onToggleRecord,
-            onPickMedia = onPickMedia,
-            onOpenSheet = onOpenSheet,
-            onOpenCameraMode = onOpenCameraMode,
-            onTriggerNamePlate = onTriggerNamePlate
-        )
     }
 }
 
@@ -295,6 +417,8 @@ private fun NewsBulletinLiveBar(
     timerCycleFlow: StateFlow<com.mart.live.model.TimerCycleState>,
     drawBoxes: Boolean = true,
     drawTimer: Boolean = true,
+    headline1Scale: Float = 1f,
+    headline2Scale: Float = 1f,
     onClick: () -> Unit
 ) {
     // Exact Rover Bulletin style:
@@ -387,9 +511,9 @@ private fun NewsBulletinLiveBar(
                             Text(
                                 text = title1.ifBlank { "Breaking News: MART Live broadcast is now on air..." },
                                 color = Color.Black,
-                                fontFamily = com.mart.live.ui.theme.HindSiliguriFamily,
+                                fontFamily = com.mart.live.ui.theme.KalpurushFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                                fontSize = (15f * headline1Scale.coerceIn(0.7f, 1.4f)).sp,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.graphicsLayer {
@@ -409,9 +533,9 @@ private fun NewsBulletinLiveBar(
                             Text(
                                 text = title2.ifBlank { "Stay tuned for the latest updates in our next bulletin..." },
                                 color = Color.White,
-                                fontFamily = com.mart.live.ui.theme.HindSiliguriFamily,
+                                fontFamily = com.mart.live.ui.theme.KalpurushFamily,
                                 fontWeight = FontWeight.Normal,
-                                fontSize = 12.sp,
+                                fontSize = (12f * headline2Scale.coerceIn(0.7f, 1.4f)).sp,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.graphicsLayer {
@@ -452,7 +576,7 @@ private fun TimerBoxText(
     ) {
         Text(
             text = timerCycle.displayText,
-            fontFamily = com.mart.live.ui.theme.HindSiliguriFamily,
+            fontFamily = com.mart.live.ui.theme.KalpurushFamily,
             fontWeight = FontWeight.Bold,
             fontSize = if (timerCycle.isTimerPhase) 13.sp else 14.sp,
             color = Color.White,
@@ -606,7 +730,7 @@ private fun OverlayDragCanvas(
         // Flipping Badge draggable box
         if (s.showBadge) {
             DraggableOverlayHandle(
-                label = if (state.badgeFlipFront) "Badge" else "LIVE",
+                label = if (state.badgeFlipFront && s.channelName.isBlank()) "Badge" else "LIVE",
                 uri = s.badgeUri,
                 showArtwork = !liveSurfaceActive,
                 xPx = s.badgeX * scaleX,
@@ -689,12 +813,14 @@ private fun OverlayDragCanvas(
                     // Animated standby preview of the active (or first) redesigned two-tier Name Plate
                     val activeItem = s.namePlates.firstOrNull { it.id == state.activeNamePlateId }
                     val displayItem = activeItem ?: s.namePlates.firstOrNull()
-                    val tSec = state.activeNamePlateProgress * NamePlateAnimTiming.TOTAL_SEC
+                    val holdSec = s.namePlateHoldSec.coerceIn(1.5f, 10.0f)
+                    val totalSec = NamePlateAnimTiming.totalSec(holdSec)
+                    val tSec = state.activeNamePlateProgress * totalSec
                     val animScale = when {
                         activeItem == null -> 1f // static preview when idle in standby
                         tSec < NamePlateAnimTiming.IN_SEC -> (tSec / NamePlateAnimTiming.IN_SEC).coerceIn(0f, 1f)
-                        tSec < NamePlateAnimTiming.IN_SEC + NamePlateAnimTiming.HOLD_SEC -> 1f
-                        else -> (1f - (tSec - NamePlateAnimTiming.IN_SEC - NamePlateAnimTiming.HOLD_SEC) / NamePlateAnimTiming.OUT_SEC).coerceIn(0f, 1f)
+                        tSec < NamePlateAnimTiming.IN_SEC + holdSec -> 1f
+                        else -> (1f - (tSec - NamePlateAnimTiming.IN_SEC - holdSec) / NamePlateAnimTiming.OUT_SEC).coerceIn(0f, 1f)
                     }
                     Column(
                         modifier = Modifier
@@ -881,36 +1007,57 @@ private fun TopTallyBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(StudioObsidian)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .background(StudioSlate)
+            .padding(horizontal = 10.dp, vertical = 3.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Brand + Live Status Tally + Timer + Camera Source Pill
+            // Left: Minimal Brand Wordmark + Live Tally + Compact Telemetry Bar
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(end = 2.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 3.dp, height = 16.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(LiveCrimson)
+                    )
+                    Text(
+                        text = "MART",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp
+                        ),
+                        color = TextIce
+                    )
+                }
+
                 Surface(
                     color = badgeColor,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.border(
                         1.dp,
                         if (state.streamStatus == StreamStatus.IDLE) StudioOutline else Color.Transparent,
-                        RoundedCornerShape(8.dp)
+                        RoundedCornerShape(6.dp)
                     )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .alpha(
                                     if (state.streamStatus == StreamStatus.LIVE || state.streamStatus == StreamStatus.RECONNECTING)
@@ -920,28 +1067,31 @@ private fun TopTallyBar(
                                     when (state.streamStatus) {
                                         StreamStatus.LIVE -> Color.White
                                         StreamStatus.RECONNECTING, StreamStatus.CONNECTING -> StudioObsidian
-                                        else -> TextMuted
+                                        else -> TextSubtle
                                     }
                                 )
                         )
                         Text(
                             text = if (state.streamStatus == StreamStatus.RECONNECTING) {
-                                "RECONNECT (${state.reconnectCountdownSec}s)"
+                                "RETRY ${state.reconnectCountdownSec}s"
                             } else {
                                 state.streamStatus.labelBn
                             },
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.6.sp
+                            ),
                             color = if (state.streamStatus == StreamStatus.CONNECTING || state.streamStatus == StreamStatus.RECONNECTING)
                                 StudioObsidian else TextIce
                         )
                     }
                 }
 
-                // Timer & Bitrate pill
+                // Compact console telemetry pill
                 Surface(
-                    color = StudioSlate.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.border(1.dp, StudioOutline, RoundedCornerShape(8.dp))
+                    color = StudioObsidian,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.border(1.dp, StudioOutline.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -951,20 +1101,33 @@ private fun TopTallyBar(
                         Text(
                             text = NetworkUtils.formatDuration(state.elapsedSec),
                             fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 11.sp,
                             color = TextIce
                         )
                         if (state.liveBitrateKbps > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(11.dp)
+                                    .background(StudioOutline)
+                            )
                             Text(
-                                text = "${state.liveBitrateKbps} kbps",
+                                text = if (state.liveFps > 0) "${state.liveBitrateKbps}k • ${state.liveFps}fps" else "${state.liveBitrateKbps}k",
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 11.sp,
                                 color = TallyGreen
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(11.dp)
+                                .background(StudioOutline)
+                            )
                         Text(
                             text = state.activeCamera.labelBn,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             color = StudioAmber
                         )
                     }
@@ -972,18 +1135,18 @@ private fun TopTallyBar(
 
                 if (state.isRecording) {
                     Surface(
-                        color = StudioAmber.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.border(1.dp, StudioAmber, RoundedCornerShape(8.dp))
+                        color = StudioAmber.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.border(1.dp, StudioAmber.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .alpha(pulseAlpha)
                                     .background(LiveCrimson)
@@ -992,7 +1155,8 @@ private fun TopTallyBar(
                                 "REC",
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.6.sp,
                                 color = StudioAmber
                             )
                         }
@@ -1000,7 +1164,7 @@ private fun TopTallyBar(
                 }
             }
 
-            // Right: Firestore sync status + Quick utility icons
+            // Right: Firestore sync status pill + sleek rounded-square console icon buttons
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1019,17 +1183,17 @@ private fun TopTallyBar(
                 }
                 Surface(
                     onClick = onSyncFirestore,
-                    color = fsColor.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(20.dp),
+                    color = StudioObsidian,
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .border(1.dp, fsColor.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                        .border(1.dp, fsColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                         .testTag("firestore_sync_pill")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = fsIcon,
@@ -1040,314 +1204,367 @@ private fun TopTallyBar(
                         Text(
                             text = when (fsStatus) {
                                 FirestoreSyncStatus.LOADED -> "DB OK"
-                                FirestoreSyncStatus.LOADING -> "SYNC..."
+                                FirestoreSyncStatus.LOADING -> "SYNC"
                                 FirestoreSyncStatus.ERROR -> "RETRY"
                                 else -> "SYNC DB"
                             },
-                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.5.sp,
                             color = fsColor,
                             maxLines = 1
                         )
                     }
                 }
 
-                IconButton(
-                    onClick = onToggleEditOverlays,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (state.editOverlaysMode) StudioAmber.copy(alpha = 0.28f) else StudioSlate.copy(alpha = 0.8f)
-                        )
-                        .border(
-                            1.dp,
-                            if (state.editOverlaysMode) StudioAmber else StudioOutline,
-                            CircleShape
-                        )
-                        .testTag("toggle_drag_mode_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.OpenWith,
-                        contentDescription = "Drag overlays",
-                        tint = if (state.editOverlaysMode) StudioAmber else TextIce,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onToggleMute,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (state.isMuted) LiveCrimson.copy(alpha = 0.35f) else StudioSlate.copy(alpha = 0.8f)
-                        )
-                        .border(
-                            1.dp,
-                            if (state.isMuted) LiveCrimson else StudioOutline,
-                            CircleShape
-                        )
-                        .testTag("mute_btn")
-                ) {
-                    Icon(
-                        imageVector = if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                        contentDescription = "Toggle microphone",
-                        tint = TextIce,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onFlipCamera,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(StudioSlate.copy(alpha = 0.8f))
-                        .border(1.dp, StudioOutline, CircleShape)
-                        .testTag("flip_camera_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cameraswitch,
-                        contentDescription = "Switch camera",
-                        tint = TextIce,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                TopConsoleIconButton(
+                    icon = Icons.Default.OpenWith,
+                    contentDescription = "Drag overlays",
+                    active = state.editOverlaysMode,
+                    activeColor = StudioAmber,
+                    tag = "toggle_drag_mode_btn",
+                    onClick = onToggleEditOverlays
+                )
+                TopConsoleIconButton(
+                    icon = if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                    contentDescription = "Toggle microphone",
+                    active = state.isMuted,
+                    activeColor = LiveCrimson,
+                    tag = "mute_btn",
+                    onClick = onToggleMute
+                )
+                TopConsoleIconButton(
+                    icon = Icons.Default.Cameraswitch,
+                    contentDescription = "Switch camera",
+                    active = false,
+                    activeColor = TallyGreen,
+                    tag = "flip_camera_btn",
+                    onClick = onFlipCamera
+                )
             }
         }
     }
 }
 
 @Composable
-private fun BottomDirectorDock(
+private fun TopConsoleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    activeColor: Color,
+    tag: String,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) activeColor.copy(alpha = 0.2f) else StudioObsidian)
+            .border(
+                1.dp,
+                if (active) activeColor.copy(alpha = 0.85f) else StudioOutline.copy(alpha = 0.8f),
+                RoundedCornerShape(8.dp)
+            )
+            .testTag(tag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (active) activeColor else TextIce,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
+private fun LeftStudioRail(
     state: StudioUiState,
     onToggleLive: () -> Unit,
     onToggleRecord: () -> Unit,
-    onPickMedia: (String) -> Unit,
     onOpenSheet: (StudioSheet) -> Unit,
     onOpenCameraMode: () -> Unit,
-    onTriggerNamePlate: (NamePlateItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .fillMaxWidth()
-            .background(StudioObsidian)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .background(StudioSlate)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 7.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Dynamic Name Plate trigger row: 1 dedicated animated button per saved Name Plate!
-        if (state.settings.showNamePlate) {
+        RailSectionLabel("BROADCAST")
+
+        // Primary Go Live / Stop Live CTA
+        Surface(
+            onClick = onToggleLive,
+            color = if (state.isStreamingOrConnecting) Color(0xFF2B1113) else LiveCrimson,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .border(
+                    width = 1.dp,
+                    color = if (state.isStreamingOrConnecting) LiveCrimson else Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .testTag("live_toggle_btn")
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                state.settings.namePlates.forEachIndexed { idx, plate ->
-                    val isPlaying = state.activeNamePlateId == plate.id
-                    Surface(
-                        onClick = { onTriggerNamePlate(plate) },
-                        color = if (isPlaying) LiveCrimson.copy(alpha = 0.28f) else StudioPanel,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .border(
-                                width = 1.dp,
-                                color = if (isPlaying) LiveCrimson else StudioOutline,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .testTag("nameplate_trigger_${idx}")
-                    ) {
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Show ${plate.title}",
-                                    tint = if (isPlaying) LiveCrimson else StudioAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = plate.title.ifBlank { "Plate ${idx + 1}" },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isPlaying) Color.White else TextIce,
-                                    maxLines = 1
-                                )
-                            }
-                            if (isPlaying) {
-                                Box(modifier = Modifier.matchParentSize()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .fillMaxWidth(state.activeNamePlateProgress.coerceIn(0f, 1f))
-                                            .height(3.dp)
-                                            .background(LiveCrimson)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                Surface(
-                    onClick = { onOpenSheet(StudioSheet.TICKER) },
-                    color = StudioSlate,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .border(1.dp, StudioOutline, RoundedCornerShape(10.dp))
-                        .testTag("add_nameplate_quick_btn")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Add or edit name plates",
-                            tint = TallyGreen,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Name Plate",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Primary Go Live / Stop Live CTA
-            Button(
-                onClick = onToggleLive,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.isStreamingOrConnecting) Color(0xFF3A1212) else LiveCrimson
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .border(
-                        width = if (state.isStreamingOrConnecting) 1.dp else 0.dp,
-                        color = LiveCrimson,
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    .testTag("live_toggle_btn")
+                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
                 Icon(
                     imageVector = if (state.isStreamingOrConnecting) Icons.Default.Stop else Icons.Default.PlayArrow,
                     contentDescription = null,
-                    tint = TextIce,
-                    modifier = Modifier.size(20.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(17.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    text = if (state.isStreamingOrConnecting) "Stop Live" else "Go Live",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextIce,
-                    maxLines = 1
+                    text = if (state.isStreamingOrConnecting) "STOP" else "GO LIVE",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
 
-            DockActionButton(
-                label = "Record",
-                icon = Icons.Default.FiberManualRecord,
-                active = state.isRecording,
-                activeColor = StudioAmber,
-                tag = "record_btn",
-                onClick = onToggleRecord
-            )
-            DockActionButton(
-                label = "Logo",
-                icon = Icons.Default.Image,
-                active = state.settings.showLogo,
-                activeColor = TallyGreen,
-                tag = "pick_logo_btn",
-                onClick = { onPickMedia("logo") }
-            )
-            DockActionButton(
-                label = "Logo 2",
-                icon = Icons.Default.Image,
-                active = state.settings.showLogo2,
-                activeColor = TallyGreen,
-                tag = "pick_logo2_btn",
-                onClick = { onPickMedia("logo2") }
-            )
-            DockActionButton(
-                label = "Badge",
-                icon = Icons.Default.Badge,
-                active = state.settings.showBadge,
-                activeColor = StudioAmber,
-                tag = "pick_badge_btn",
-                onClick = { onPickMedia("badge") }
-            )
-            DockActionButton(
-                label = "Video Logo",
-                icon = Icons.Default.Movie,
-                active = state.settings.showVideoLogo,
-                activeColor = Color(0xFF29B6F6),
-                tag = "pick_videologo_btn",
-                onClick = { onPickMedia("videologo") }
-            )
-            DockActionButton(
-                label = "Layers",
-                icon = Icons.Default.Layers,
-                active = state.settings.bulletinMode,
-                activeColor = LiveCrimson,
-                tag = "bulletin_btn",
-                onClick = { onOpenSheet(StudioSheet.BULLETIN) }
-            )
-            DockActionButton(
-                label = "Multi-Cam",
-                icon = Icons.Default.SwitchVideo,
-                active = state.activeCamera != com.mart.live.model.CameraSourceType.LOCAL_PHONE,
-                activeColor = TallyGreen,
-                tag = "multicam_btn",
-                onClick = { onOpenSheet(StudioSheet.MULTICAM) }
-            )
-            DockActionButton(
-                label = "Camera Mode",
-                icon = Icons.Default.Videocam,
-                active = false,
-                activeColor = TallyGreen,
-                tag = "camera_mode_btn",
-                onClick = onOpenCameraMode
-            )
-            DockActionButton(
-                label = "Ticker",
-                icon = Icons.Default.Subtitles,
-                active = state.settings.showTicker,
-                activeColor = StudioAmber,
-                tag = "ticker_btn",
-                onClick = { onOpenSheet(StudioSheet.TICKER) }
-            )
-            DockActionButton(
-                label = "Settings",
-                icon = Icons.Default.Settings,
-                active = false,
-                activeColor = StudioAmber,
-                tag = "settings_btn",
-                onClick = { onOpenSheet(StudioSheet.SETTINGS) }
-            )
+        RailActionButton(
+            label = "Record",
+            icon = Icons.Default.FiberManualRecord,
+            active = state.isRecording,
+            activeColor = StudioAmber,
+            tag = "record_btn",
+            onClick = onToggleRecord
+        )
+
+        RailSectionDivider("STUDIO")
+
+        RailActionButton(
+            label = "Layers",
+            icon = Icons.Default.Layers,
+            active = state.settings.bulletinMode,
+            activeColor = LiveCrimson,
+            tag = "bulletin_btn",
+            onClick = { onOpenSheet(StudioSheet.BULLETIN) }
+        )
+        RailActionButton(
+            label = "Ticker",
+            icon = Icons.Default.Subtitles,
+            active = state.settings.showTicker,
+            activeColor = StudioAmber,
+            tag = "ticker_btn",
+            onClick = { onOpenSheet(StudioSheet.TICKER) }
+        )
+        RailActionButton(
+            label = "Multi-Cam",
+            icon = Icons.Default.SwitchVideo,
+            active = state.activeCamera != com.mart.live.model.CameraSourceType.LOCAL_PHONE,
+            activeColor = TallyGreen,
+            tag = "multicam_btn",
+            onClick = { onOpenSheet(StudioSheet.MULTICAM) }
+        )
+        RailActionButton(
+            label = "Cam Mode",
+            icon = Icons.Default.Videocam,
+            active = false,
+            activeColor = TallyGreen,
+            tag = "camera_mode_btn",
+            onClick = onOpenCameraMode
+        )
+        RailActionButton(
+            label = "Settings",
+            icon = Icons.Default.Settings,
+            active = false,
+            activeColor = StudioCyan,
+            tag = "settings_btn",
+            onClick = { onOpenSheet(StudioSheet.SETTINGS) }
+        )
+    }
+}
+
+@Composable
+private fun RightStudioRail(
+    state: StudioUiState,
+    onPickMedia: (String) -> Unit,
+    onOpenSheet: (StudioSheet) -> Unit,
+    onTriggerNamePlate: (NamePlateItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(StudioSlate)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 7.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        RailSectionLabel("OVERLAYS")
+
+        RailActionButton(
+            label = "Logo",
+            icon = Icons.Default.Image,
+            active = state.settings.showLogo,
+            activeColor = TallyGreen,
+            tag = "pick_logo_btn",
+            onClick = { onPickMedia("logo") }
+        )
+        RailActionButton(
+            label = "Logo 2",
+            icon = Icons.Default.Image,
+            active = state.settings.showLogo2,
+            activeColor = TallyGreen,
+            tag = "pick_logo2_btn",
+            onClick = { onPickMedia("logo2") }
+        )
+        RailActionButton(
+            label = "Badge",
+            icon = Icons.Default.Badge,
+            active = state.settings.showBadge,
+            activeColor = StudioAmber,
+            tag = "pick_badge_btn",
+            onClick = { onPickMedia("badge") }
+        )
+        RailActionButton(
+            label = "Vid Logo",
+            icon = Icons.Default.Movie,
+            active = state.settings.showVideoLogo,
+            activeColor = StudioCyan,
+            tag = "pick_videologo_btn",
+            onClick = { onPickMedia("videologo") }
+        )
+
+        if (state.settings.showNamePlate) {
+            RailSectionDivider("NAME PLATES")
+
+            state.settings.namePlates.forEachIndexed { idx, plate ->
+                val isPlaying = state.activeNamePlateId == plate.id
+                Surface(
+                    onClick = { onTriggerNamePlate(plate) },
+                    color = if (isPlaying) LiveCrimson.copy(alpha = 0.2f) else StudioPanel,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .border(
+                            width = 1.dp,
+                            color = if (isPlaying) LiveCrimson else StudioOutline.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .testTag("nameplate_trigger_${idx}")
+                ) {
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 9.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Show ${plate.title}",
+                                tint = if (isPlaying) LiveCrimson else StudioAmber,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = plate.title.ifBlank { "Plate ${idx + 1}" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isPlaying) Color.White else TextIce,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isPlaying) {
+                            Box(modifier = Modifier.matchParentSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth(state.activeNamePlateProgress.coerceIn(0f, 1f))
+                                        .height(2.5.dp)
+                                        .background(
+                                            Brush.horizontalGradient(listOf(LiveCrimson, StudioAmber))
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                onClick = { onOpenSheet(StudioSheet.TICKER) },
+                color = StudioObsidian,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .border(1.dp, StudioOutline.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .testTag("add_nameplate_quick_btn")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Add or edit name plates",
+                        tint = TallyGreen,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Manage",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextMuted,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun DockActionButton(
+private fun RailSectionLabel(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.1.sp
+        ),
+        color = TextSubtle,
+        maxLines = 1,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun RailSectionDivider(title: String) {
+    Spacer(Modifier.height(2.dp))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(StudioOutline.copy(alpha = 0.55f))
+    )
+    RailSectionLabel(title)
+}
+
+@Composable
+private fun RailActionButton(
     label: String,
     icon: ImageVector,
     active: Boolean,
@@ -1357,34 +1574,57 @@ private fun DockActionButton(
 ) {
     Surface(
         onClick = onClick,
-        color = if (active) activeColor.copy(alpha = 0.22f) else StudioSlate.copy(alpha = 0.88f),
-        shape = RoundedCornerShape(12.dp),
+        color = if (active) activeColor.copy(alpha = 0.14f) else StudioPanel,
+        shape = RoundedCornerShape(8.dp),
         modifier = Modifier
+            .fillMaxWidth()
             .heightIn(min = 48.dp)
             .border(
                 width = 1.dp,
-                color = if (active) activeColor else StudioOutline,
-                shape = RoundedCornerShape(12.dp)
+                color = if (active) activeColor.copy(alpha = 0.65f) else StudioOutline.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(8.dp)
             )
             .testTag(tag)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.CenterStart
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) activeColor else TextIce,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = TextIce,
-                maxLines = 1
-            )
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(3.dp)
+                        .height(24.dp)
+                        .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+                        .background(activeColor)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) activeColor else TextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (active) Color.White else TextIce,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

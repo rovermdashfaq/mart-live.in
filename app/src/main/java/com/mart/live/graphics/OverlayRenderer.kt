@@ -60,16 +60,17 @@ class OverlayRenderer(private val context: Context) {
     private val npShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 0, 0, 0) }
     private val npSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val npTitlePaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             color = Color.parseColor("#111111")
-            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.BOLD)
+            typeface = this@OverlayRenderer.typeface
+            isFakeBoldText = true
             textSize = 42f
         }
     }
     private val npSubPaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             color = Color.WHITE
-            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.NORMAL)
+            typeface = this@OverlayRenderer.typeface
             textSize = 31f
         }
     }
@@ -79,33 +80,38 @@ class OverlayRenderer(private val context: Context) {
     private val whiteBgPaint = Paint().apply { color = Color.WHITE }
     private val blackBgPaint = Paint().apply { color = Color.BLACK }
     private val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D32F2F") }
+    private val baseTitle1Size = 50f * scale720
+    private val baseTitle2Size = 40f * scale720
     private val title1Paint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             color = Color.BLACK
-            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.BOLD)
-            textSize = 50f * scale720
+            typeface = this@OverlayRenderer.typeface
+            isFakeBoldText = true
+            textSize = baseTitle1Size
         }
     }
     private val title2Paint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             color = Color.WHITE
             typeface = this@OverlayRenderer.typeface
-            textSize = 40f * scale720
+            textSize = baseTitle2Size
         }
     }
     private val labelPaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.BOLD)
+            typeface = this@OverlayRenderer.typeface
+            isFakeBoldText = true
             textSize = 30f
         }
     }
     private val timerPaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(this@OverlayRenderer.typeface, Typeface.BOLD)
+            typeface = this@OverlayRenderer.typeface
+            isFakeBoldText = true
         }
     }
     private val leftBadgePath = Path().apply {
@@ -118,8 +124,10 @@ class OverlayRenderer(private val context: Context) {
 
     // Cached headline widths to avoid repeated measureText calls
     private var lastMeasuredTitle1 = ""
+    private var lastMeasuredScale1 = 1f
     private var lastMeasuredWidth1 = 300f
     private var lastMeasuredTitle2 = ""
+    private var lastMeasuredScale2 = 1f
     private var lastMeasuredWidth2 = 300f
 
     // Reusable pixel array for fast chroma-keying
@@ -326,7 +334,8 @@ class OverlayRenderer(private val context: Context) {
     fun drawAnimatedNamePlateBitmap(
         title: String,
         subtitle: String,
-        animElapsedSec: Float
+        animElapsedSec: Float,
+        holdSec: Float = com.mart.live.model.NamePlateAnimTiming.HOLD_SEC
     ): Bitmap {
         val out: Bitmap
         val canvas: Canvas
@@ -341,8 +350,9 @@ class OverlayRenderer(private val context: Context) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
         val tInEnd = com.mart.live.model.NamePlateAnimTiming.IN_SEC
-        val tOutStart = tInEnd + com.mart.live.model.NamePlateAnimTiming.HOLD_SEC
-        val tTotal = com.mart.live.model.NamePlateAnimTiming.TOTAL_SEC
+        val clampedHold = holdSec.coerceIn(1.5f, 10.0f)
+        val tOutStart = tInEnd + clampedHold
+        val tTotal = tOutStart + com.mart.live.model.NamePlateAnimTiming.OUT_SEC
         val t = animElapsedSec.coerceIn(0f, tTotal)
         if (t >= tTotal) return out
 
@@ -509,7 +519,9 @@ class OverlayRenderer(private val context: Context) {
         timerCycle: com.mart.live.model.TimerCycleState,
         bulletinLabel: String = "BULLETIN",
         drawBoxes: Boolean = true,
-        drawTimer: Boolean = true
+        drawTimer: Boolean = true,
+        headline1Scale: Float = 1f,
+        headline2Scale: Float = 1f
     ): Bitmap {
         val out: Bitmap
         val canvas: Canvas
@@ -538,6 +550,9 @@ class OverlayRenderer(private val context: Context) {
 
         val leftBoxRight = if (drawBoxes) 142f else 0f
         val rightBoxLeft = if (drawBoxes) 1114f else w
+
+        title1Paint.textSize = baseTitle1Size * headline1Scale.coerceIn(0.7f, 1.4f)
+        title2Paint.textSize = baseTitle2Size * headline2Scale.coerceIn(0.7f, 1.4f)
 
         canvas.save()
         canvas.clipRect(leftBoxRight, 0f, rightBoxLeft, h)
@@ -613,15 +628,20 @@ class OverlayRenderer(private val context: Context) {
         return out
     }
 
-    fun measureHeadlineWidth(text: String, isTopRow: Boolean): Float {
+    fun measureHeadlineWidth(text: String, isTopRow: Boolean, fontScale: Float = 1f): Float {
+        val clamped = fontScale.coerceIn(0.7f, 1.4f)
         if (isTopRow) {
-            if (text == lastMeasuredTitle1) return lastMeasuredWidth1
+            if (text == lastMeasuredTitle1 && clamped == lastMeasuredScale1) return lastMeasuredWidth1
             lastMeasuredTitle1 = text
+            lastMeasuredScale1 = clamped
+            title1Paint.textSize = baseTitle1Size * clamped
             lastMeasuredWidth1 = title1Paint.measureText(text).coerceAtLeast(300f)
             return lastMeasuredWidth1
         }
-        if (text == lastMeasuredTitle2) return lastMeasuredWidth2
+        if (text == lastMeasuredTitle2 && clamped == lastMeasuredScale2) return lastMeasuredWidth2
         lastMeasuredTitle2 = text
+        lastMeasuredScale2 = clamped
+        title2Paint.textSize = baseTitle2Size * clamped
         lastMeasuredWidth2 = title2Paint.measureText(text).coerceAtLeast(300f)
         return lastMeasuredWidth2
     }

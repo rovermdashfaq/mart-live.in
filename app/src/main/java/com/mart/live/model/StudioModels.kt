@@ -56,6 +56,21 @@ object NamePlateAnimTiming {
     const val HOLD_SEC = 3.50f
     const val OUT_SEC = 0.50f
     const val TOTAL_SEC = IN_SEC + HOLD_SEC + OUT_SEC // 4.55s total
+
+    fun totalSec(holdSec: Float): Float = IN_SEC + holdSec.coerceIn(1.5f, 10.0f) + OUT_SEC
+}
+
+enum class BroadcastPreset(
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val bitrateKbps: Int,
+    val fps: Int,
+    val audioBitrateKbps: Int
+) {
+    DATA_SAVER("480p Saver", 854, 480, 1200, 30, 96),
+    HD_720("720p HD", 1280, 720, 2500, 30, 128),
+    PRO_1080("1080p Pro", 1920, 1080, 4500, 30, 192)
 }
 
 data class FirestoreAssetState(
@@ -85,12 +100,31 @@ data class ChromaLayerConfig(
 )
 
 data class StudioSettings(
+    val channelName: String = "",
     val rtmpUrl: String = "rtmp://a.rtmp.youtube.com/live2/",
     val streamKey: String = "",
+    val videoWidth: Int = 1280,
+    val videoHeight: Int = 720,
+    val videoFps: Int = 30,
+    val iFrameIntervalSec: Int = 2,
     val videoBitrateKbps: Int = 2500,
     val audioBitrateKbps: Int = 128,
+    val audioSampleRate: Int = 44100,
+    val audioStereo: Boolean = true,
+    val echoCanceler: Boolean = true,
+    val noiseSuppressor: Boolean = true,
+    val micGain: Float = 1.0f,
+    val adaptiveBitrate: Boolean = true,
+    val forceBt709Color: Boolean = false,
+    val forceFpsLimit: Boolean = true,
     val autoReconnect: Boolean = true,
     val reconnectDelaySec: Int = 5,
+    val maxReconnectAttempts: Int = 0, // 0 = Unlimited
+    val exponentialBackoff: Boolean = true,
+    val tickerFps: Int = 30, // 15, 30, or 60
+    val headline1Scale: Float = 1.0f,
+    val headline2Scale: Float = 1.0f,
+    val namePlateHoldSec: Float = NamePlateAnimTiming.HOLD_SEC,
     val logoSize: Float = 160f,
     val logo2Size: Float = 160f,
     val badgeSize: Float = 120f,
@@ -190,6 +224,8 @@ data class StudioUiState(
     val activeCamera: CameraSourceType = CameraSourceType.LOCAL_PHONE,
     val elapsedSec: Long = 0L,
     val liveBitrateKbps: Int = 0,
+    val liveFps: Int = 0,
+    val abrTargetBitrateKbps: Int = 0,
     val statusDetail: String = "Ready for YouTube Live",
     val reconnectAttempt: Int = 0,
     val reconnectCountdownSec: Int = 0,

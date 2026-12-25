@@ -151,6 +151,8 @@ class CameraActivity : ComponentActivity(), ConnectChecker, SurfaceHolder.Callba
 
     override fun surfaceCreated(h: SurfaceHolder) {
         if (!hasPermissions) return
+        val surface = h.surface
+        if (surface == null || !surface.isValid) return
         try {
             val s = server ?: RtspServerStream(this, 8554, this).also {
                 val videoOk = it.prepareVideo(1280, 720, 2_500_000)
@@ -161,7 +163,7 @@ class CameraActivity : ComponentActivity(), ConnectChecker, SurfaceHolder.Callba
                 }
                 server = it
             }
-            s.startPreview(h.surface, 1280, 720)
+            s.startPreview(surface, 1280, 720)
             if (!s.isStreaming) {
                 s.startStream("")
             }
@@ -175,8 +177,12 @@ class CameraActivity : ComponentActivity(), ConnectChecker, SurfaceHolder.Callba
     }
 
     override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) {
+        if (w <= 0 || ht <= 0) return
         try {
-            server?.getGlInterface()?.setPreviewResolution(w, ht)
+            val s = server ?: return
+            if (s.isOnPreview) {
+                s.getGlInterface().setPreviewResolution(w, ht)
+            }
         } catch (_: Throwable) {
         }
     }

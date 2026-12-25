@@ -34,10 +34,18 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.ui.platform.LocalContext
+import com.mart.live.model.BroadcastPreset
 import com.mart.live.model.BulletinLinkItem
 import com.mart.live.model.FirestoreAssetState
 import com.mart.live.model.FirestoreSyncStatus
 import com.mart.live.model.NamePlateItem
+import com.mart.live.ui.theme.KalpurushFamily
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,6 +85,7 @@ import com.mart.live.model.StudioSettings
 import com.mart.live.ui.theme.JetBrainsMonoFamily
 import com.mart.live.ui.theme.LiveCrimson
 import com.mart.live.ui.theme.StudioAmber
+import com.mart.live.ui.theme.StudioCyan
 import com.mart.live.ui.theme.StudioObsidian
 import com.mart.live.ui.theme.StudioOutline
 import com.mart.live.ui.theme.StudioPanel
@@ -85,8 +94,17 @@ import com.mart.live.ui.theme.StudioSlate
 import com.mart.live.ui.theme.TallyGreen
 import com.mart.live.ui.theme.TextIce
 import com.mart.live.ui.theme.TextMuted
+import com.mart.live.ui.theme.TextSubtle
 import com.mart.live.util.BulletinClockCycle
 import java.util.Locale
+
+private enum class SettingsTab(val label: String) {
+    STREAM("Stream"),
+    VIDEO("Video"),
+    AUDIO("Audio"),
+    OVERLAYS("Overlays"),
+    CLOUD("Cloud")
+}
 
 @Composable
 fun MultiCamDialog(
@@ -261,25 +279,97 @@ fun CamIpDialog(
 fun SettingsDialogSheet(
     settings: StudioSettings,
     firestoreState: FirestoreAssetState = FirestoreAssetState(),
+    liveBitrateKbps: Int = 0,
+    liveFps: Int = 0,
+    abrTargetBitrateKbps: Int = 0,
+    isStreaming: Boolean = false,
     onUpdate: ((StudioSettings) -> StudioSettings) -> Unit,
+    onApplyPreset: (BroadcastPreset) -> Unit = {},
+    onRequestKeyframe: () -> Unit = {},
+    onExportConfig: () -> Unit = {},
+    onExportBackupFile: () -> Unit = {},
+    onImportBackupFile: () -> Unit = {},
+    onImportConfigJson: (String) -> Boolean = { false },
     onSyncFirestore: () -> Unit = {},
     onResetPositions: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var showKey by remember { mutableStateOf(false) }
+    var showPasteDialog by remember { mutableStateOf(false) }
+    var pasteText by remember { mutableStateOf("") }
+    var activeTab by remember { mutableStateOf(SettingsTab.STREAM) }
+    val context = LocalContext.current
 
     StudioModalPanel(
-        title = "Settings",
-        subtitle = "YouTube RTMP • Encoding • Overlay Sizes",
+        title = "Studio Settings",
+        subtitle = "Encoder • Audio DSP • Adaptive Bitrate • Overlays • Backup",
         onDismiss = onDismiss
     ) {
+        // Sleek Segmented Category Tabs
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(StudioObsidian)
+                .border(1.dp, StudioOutline.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            SettingsTab.entries.forEach { tab ->
+                val selected = activeTab == tab
+                Surface(
+                    onClick = { activeTab = tab },
+                    color = if (selected) StudioPanelElevated else Color.Transparent,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .border(
+                            width = if (selected) 1.dp else 0.dp,
+                            color = if (selected) LiveCrimson.copy(alpha = 0.65f) else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .testTag("settings_tab_${tab.name.lowercase(Locale.US)}")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (selected) TextIce else TextMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 320.dp)
+                .heightIn(max = 270.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            when (activeTab) {
+                SettingsTab.STREAM -> {
+            StudioTextField(
+                value = settings.channelName,
+                onValueChange = { v -> onUpdate { it.copy(channelName = v) } },
+                label = "Channel Name",
+                placeholder = "Leave empty to flip badge • Set to show LIVE only",
+                mono = false,
+                tag = "channel_name_input"
+            )
+            if (settings.channelName.isNotBlank()) {
+                Text(
+                    text = "Channel name set — showing LIVE indicator only.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TallyGreen
+                )
+            }
+
             StudioTextField(
                 value = settings.rtmpUrl,
                 onValueChange = { v -> onUpdate { it.copy(rtmpUrl = v) } },
@@ -315,6 +405,74 @@ fun SettingsDialogSheet(
                     .testTag("stream_key_input")
             )
 
+            if (isStreaming) {
+                Surface(
+                    color = StudioPanel,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, TallyGreen.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.Speed, contentDescription = null, tint = TallyGreen, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "$liveBitrateKbps kbps • $liveFps FPS",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TallyGreen,
+                                    fontFamily = JetBrainsMonoFamily
+                                )
+                            }
+                            if (abrTargetBitrateKbps > 0) {
+                                Text(
+                                    text = "ABR Target: $abrTargetBitrateKbps kbps",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onRequestKeyframe,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("request_keyframe_btn"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Keyframe", color = TextIce, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            // One-tap Pro Broadcast Presets
+            Text("Broadcast Presets", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BroadcastPreset.entries.forEach { preset ->
+                    val selected = settings.videoWidth == preset.width &&
+                        settings.videoHeight == preset.height &&
+                        settings.videoBitrateKbps == preset.bitrateKbps
+                    ProChoiceChip(
+                        label = preset.label,
+                        selected = selected,
+                        modifier = Modifier.weight(1f)
+                    ) { onApplyPreset(preset) }
+                }
+            }
+
+            HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f))
+            Text("Fail-Safe Auto Reconnect", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
+
             StudioToggleRow(
                 label = "Auto Reconnect",
                 checked = settings.autoReconnect,
@@ -323,23 +481,178 @@ fun SettingsDialogSheet(
 
             if (settings.autoReconnect) {
                 StudioSliderRow(
-                    label = "Reconnect Delay",
+                    label = "Initial Reconnect Delay",
                     value = settings.reconnectDelaySec.toFloat(),
                     valueLabel = "${settings.reconnectDelaySec}s",
                     range = 2f..20f,
                     onValueChange = { v -> onUpdate { it.copy(reconnectDelaySec = v.toInt()) } }
                 )
+                StudioToggleRow(
+                    label = "Smart Exponential Backoff",
+                    checked = settings.exponentialBackoff,
+                    onCheckedChange = { c -> onUpdate { it.copy(exponentialBackoff = c) } }
+                )
+                Text("Max Reconnect Attempts", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(0 to "∞", 3 to "3", 5 to "5", 10 to "10").forEach { (limit, lbl) ->
+                        ProChoiceChip(
+                            label = lbl,
+                            selected = settings.maxReconnectAttempts == limit,
+                            modifier = Modifier.weight(1f)
+                        ) { onUpdate { it.copy(maxReconnectAttempts = limit) } }
+                    }
+                }
+            }
+                } // end SettingsTab.STREAM
+
+                SettingsTab.VIDEO -> {
+            Text("Video Encoder & Smoothness", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    Triple(854, 480, "480p"),
+                    Triple(1280, 720, "720p"),
+                    Triple(1920, 1080, "1080p")
+                ).forEach { (w, h, lbl) ->
+                    ProChoiceChip(
+                        label = lbl,
+                        selected = settings.videoWidth == w && settings.videoHeight == h,
+                        modifier = Modifier.weight(1f)
+                    ) { onUpdate { it.copy(videoWidth = w, videoHeight = h) } }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(24, 30, 60).forEach { fps ->
+                    ProChoiceChip(
+                        label = "$fps FPS",
+                        selected = settings.videoFps == fps,
+                        modifier = Modifier.weight(1f)
+                    ) { onUpdate { it.copy(videoFps = fps) } }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "GOP:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextMuted,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+                listOf(1, 2, 3).forEach { gop ->
+                    ProChoiceChip(
+                        label = "${gop}s",
+                        selected = settings.iFrameIntervalSec == gop,
+                        modifier = Modifier.weight(1f)
+                    ) { onUpdate { it.copy(iFrameIntervalSec = gop) } }
+                }
             }
 
             StudioSliderRow(
-                label = "Video Bitrate (720p)",
+                label = "Video Bitrate (live adjustable)",
                 value = settings.videoBitrateKbps.toFloat(),
                 valueLabel = "${settings.videoBitrateKbps} kbps",
-                range = 1000f..6000f,
-                onValueChange = { v -> onUpdate { it.copy(videoBitrateKbps = (v / 250f).toInt() * 250) } }
+                range = 800f..8000f,
+                onValueChange = { v -> onUpdate { it.copy(videoBitrateKbps = (v / 200f).toInt() * 200) } }
             )
 
-            HorizontalDivider(color = StudioOutline)
+            StudioToggleRow(
+                label = "Adaptive Bitrate (Auto Network Adjust)",
+                checked = settings.adaptiveBitrate,
+                onCheckedChange = { c -> onUpdate { it.copy(adaptiveBitrate = c) } }
+            )
+            StudioToggleRow(
+                label = "Strict FPS Limiter (Prevents Drops)",
+                checked = settings.forceFpsLimit,
+                onCheckedChange = { c -> onUpdate { it.copy(forceFpsLimit = c) } }
+            )
+            StudioToggleRow(
+                label = "Rec.709 Broadcast Color",
+                checked = settings.forceBt709Color,
+                onCheckedChange = { c -> onUpdate { it.copy(forceBt709Color = c) } }
+            )
+
+            Text("Headline Ticker Refresh Rate", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(15 to "15 FPS", 30 to "30 FPS", 60 to "60 FPS").forEach { (fps, lbl) ->
+                    ProChoiceChip(
+                        label = lbl,
+                        selected = settings.tickerFps == fps,
+                        modifier = Modifier.weight(1f)
+                    ) { onUpdate { it.copy(tickerFps = fps) } }
+                }
+            }
+
+                } // end SettingsTab.VIDEO
+
+                SettingsTab.AUDIO -> {
+            Text("Audio DSP & Microphone", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(64, 96, 128, 192).forEach { kbps ->
+                    ProChoiceChip(
+                        label = "${kbps}k",
+                        selected = settings.audioBitrateKbps == kbps,
+                        modifier = Modifier.weight(1f)
+                    ) { onUpdate { it.copy(audioBitrateKbps = kbps) } }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ProChoiceChip("44.1 kHz", settings.audioSampleRate == 44100, Modifier.weight(1f)) {
+                    onUpdate { it.copy(audioSampleRate = 44100) }
+                }
+                ProChoiceChip("48 kHz", settings.audioSampleRate == 48000, Modifier.weight(1f)) {
+                    onUpdate { it.copy(audioSampleRate = 48000) }
+                }
+                ProChoiceChip("Stereo", settings.audioStereo, Modifier.weight(1f)) {
+                    onUpdate { it.copy(audioStereo = true) }
+                }
+                ProChoiceChip("Mono", !settings.audioStereo, Modifier.weight(1f)) {
+                    onUpdate { it.copy(audioStereo = false) }
+                }
+            }
+            StudioSliderRow(
+                label = "Microphone Gain (live adjustable)",
+                value = settings.micGain,
+                valueLabel = "${(settings.micGain * 100).toInt()}%",
+                range = 0f..2.0f,
+                onValueChange = { v -> onUpdate { it.copy(micGain = v) } }
+            )
+            StudioToggleRow(
+                label = "Hardware Echo Canceler (AEC)",
+                checked = settings.echoCanceler,
+                onCheckedChange = { c -> onUpdate { it.copy(echoCanceler = c) } }
+            )
+            StudioToggleRow(
+                label = "Background Noise Suppressor (NS)",
+                checked = settings.noiseSuppressor,
+                onCheckedChange = { c -> onUpdate { it.copy(noiseSuppressor = c) } }
+            )
+
+                } // end SettingsTab.AUDIO
+
+                SettingsTab.OVERLAYS -> {
             Text("Overlay Size & Visibility", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
 
             StudioSliderRow(
@@ -389,7 +702,21 @@ fun SettingsDialogSheet(
                 }
             }
 
-            HorizontalDivider(color = StudioOutline)
+            OutlinedButton(
+                onClick = onResetPositions,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("reset_positions_btn")
+            ) {
+                Icon(Icons.Default.RestartAlt, contentDescription = null, tint = StudioAmber)
+                Spacer(Modifier.size(8.dp))
+                Text("Reset All Overlay Positions", color = TextIce)
+            }
+                } // end SettingsTab.OVERLAYS
+
+                SettingsTab.CLOUD -> {
             Text("Firestore Layers & Logo Source", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
 
             StudioToggleRow(
@@ -448,18 +775,142 @@ fun SettingsDialogSheet(
                 )
             }
 
-            OutlinedButton(
-                onClick = onResetPositions,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("reset_positions_btn")
+            HorizontalDivider(color = StudioOutline)
+            Text("Settings Backup & Restore", style = MaterialTheme.typography.titleSmall, color = StudioAmber)
+            Text(
+                text = "Exports all studio, audio, encoder, layer & nameplate settings as JSON. Stream Key is never exported and is always preserved on import.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.RestartAlt, contentDescription = null, tint = StudioAmber)
-                Spacer(Modifier.size(8.dp))
-                Text("Reset All Overlay Positions", color = TextIce)
+                Button(
+                    onClick = onExportBackupFile,
+                    colors = ButtonDefaults.buttonColors(containerColor = TallyGreen.copy(alpha = 0.22f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .border(1.dp, TallyGreen, RoundedCornerShape(12.dp))
+                        .testTag("export_backup_file_btn")
+                ) {
+                    Icon(Icons.Default.FileUpload, contentDescription = null, tint = TallyGreen, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Export File", color = TextIce, maxLines = 1)
+                }
+                Button(
+                    onClick = onImportBackupFile,
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioAmber.copy(alpha = 0.2f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .border(1.dp, StudioAmber, RoundedCornerShape(12.dp))
+                        .testTag("import_backup_file_btn")
+                ) {
+                    Icon(Icons.Default.FileDownload, contentDescription = null, tint = StudioAmber, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Import File", color = TextIce, maxLines = 1)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onExportConfig,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("export_config_btn")
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, tint = TallyGreen, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Copy JSON", color = TextIce, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        pasteText = if (clip.trimStart().startsWith("{")) clip else ""
+                        showPasteDialog = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("import_config_paste_btn")
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = null, tint = StudioAmber, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Paste JSON", color = TextIce, maxLines = 1)
+                }
+            }
+
+                } // end SettingsTab.CLOUD
             }
         }
+    }
+
+    if (showPasteDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasteDialog = false },
+            containerColor = StudioSlate,
+            titleContentColor = TextIce,
+            title = { Text("Import Settings Backup", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste your exported MART Live JSON backup below. Your current Stream Key will stay unchanged.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                    OutlinedTextField(
+                        value = pasteText,
+                        onValueChange = { pasteText = it },
+                        placeholder = { Text("{\"app\": \"MART Live\", ...}", color = TextMuted) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 200.dp)
+                            .testTag("import_json_text_input"),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            color = TextIce,
+                            fontFamily = JetBrainsMonoFamily
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = StudioAmber,
+                            unfocusedBorderColor = StudioOutline,
+                            focusedContainerColor = StudioPanel,
+                            unfocusedContainerColor = StudioPanel
+                        )
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteDialog = false }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (onImportConfigJson(pasteText)) {
+                            showPasteDialog = false
+                            pasteText = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TallyGreen),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_import_json_btn")
+                ) {
+                    Text("Restore", color = StudioObsidian, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }
 
@@ -717,6 +1168,13 @@ fun BulletinDialogSheet(
                             range = 0f..0.75f,
                             onValueChange = { v -> onUpdateLayer(layer.id) { it.copy(similarity = v) } }
                         )
+                        StudioSliderRow(
+                            label = "Chroma Edge Smoothness",
+                            value = layer.smoothness,
+                            valueLabel = "${(layer.smoothness * 100).toInt()}%",
+                            range = 0f..0.40f,
+                            onValueChange = { v -> onUpdateLayer(layer.id) { it.copy(smoothness = v) } }
+                        )
                     }
                 }
             }
@@ -841,6 +1299,7 @@ fun TickerNamePlateDialogSheet(
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = Color.Black,
+                            fontFamily = KalpurushFamily,
                             fontWeight = FontWeight.Bold
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -873,7 +1332,10 @@ fun TickerNamePlateDialogSheet(
                         value = settings.title2Text,
                         onValueChange = { v -> onUpdate { it.copy(title2Text = v) } },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = Color.White,
+                            fontFamily = KalpurushFamily
+                        ),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = Color.Black,
                             unfocusedContainerColor = Color.Black,
@@ -895,6 +1357,22 @@ fun TickerNamePlateDialogSheet(
                 valueLabel = String.format(Locale.US, "%.1f", settings.scrollSpeedFactor),
                 range = 0.5f..6.0f,
                 onValueChange = { v -> onUpdate { it.copy(scrollSpeedFactor = v) } }
+            )
+
+            StudioSliderRow(
+                label = "Upper Headline Size (Kalpurush)",
+                value = settings.headline1Scale,
+                valueLabel = String.format(Locale.US, "%.2fx", settings.headline1Scale),
+                range = 0.75f..1.35f,
+                onValueChange = { v -> onUpdate { it.copy(headline1Scale = v) } }
+            )
+
+            StudioSliderRow(
+                label = "Lower Headline Size (Kalpurush)",
+                value = settings.headline2Scale,
+                valueLabel = String.format(Locale.US, "%.2fx", settings.headline2Scale),
+                range = 0.75f..1.35f,
+                onValueChange = { v -> onUpdate { it.copy(headline2Scale = v) } }
             )
 
             HorizontalDivider(color = StudioOutline)
@@ -985,8 +1463,15 @@ fun TickerNamePlateDialogSheet(
                 checked = settings.showNamePlate,
                 onCheckedChange = { c -> onUpdate { it.copy(showNamePlate = c) } }
             )
+            StudioSliderRow(
+                label = "Name Plate Hold Duration",
+                value = settings.namePlateHoldSec,
+                valueLabel = String.format(Locale.US, "%.1fs", settings.namePlateHoldSec),
+                range = 1.5f..8.0f,
+                onValueChange = { v -> onUpdate { it.copy(namePlateHoldSec = v) } }
+            )
             Text(
-                text = "Each Name Plate gets its own trigger button in the studio dock (IN → 3.5s hold → OUT).",
+                text = "Each Name Plate gets its own trigger button in the studio dock (IN → ${String.format(Locale.US, "%.1fs", settings.namePlateHoldSec)} hold → OUT).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextMuted
             )
@@ -1042,7 +1527,7 @@ fun TickerNamePlateDialogSheet(
                                 )
                                 Spacer(Modifier.size(4.dp))
                                 Text(
-                                    text = if (isPlaying) "ON AIR" else "Play 3.5s",
+                                    text = if (isPlaying) "ON AIR" else "Play ${String.format(Locale.US, "%.1fs", settings.namePlateHoldSec)}",
                                     color = Color.White,
                                     style = MaterialTheme.typography.labelMedium
                                 )
@@ -1165,30 +1650,59 @@ private fun StudioModalPanel(
     ) {
         Surface(
             color = StudioSlate,
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 8.dp,
             modifier = Modifier
-                .fillMaxWidth(0.86f)
-                .border(1.dp, StudioOutline, RoundedCornerShape(20.dp))
+                .fillMaxWidth(0.88f)
+                .border(1.dp, StudioOutline.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(LiveCrimson, StudioAmber.copy(alpha = 0.65f), StudioCyan.copy(alpha = 0.35f))
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleLarge, color = TextIce)
-                        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextMuted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextIce
+                            )
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSubtle,
+                                maxLines = 1
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(StudioObsidian)
+                                .border(1.dp, StudioOutline.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                                .testTag("sheet_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = TextIce, modifier = Modifier.size(18.dp))
+                        }
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("sheet_close_btn")) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextIce)
-                    }
+                    HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f))
+                    content()
                 }
-                HorizontalDivider(color = StudioOutline)
-                content()
             }
         }
     }
@@ -1207,7 +1721,7 @@ private fun StudioTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        placeholder = { Text(placeholder, color = TextMuted.copy(alpha = 0.6f)) },
+        placeholder = { Text(placeholder, color = TextSubtle.copy(alpha = 0.7f)) },
         singleLine = true,
         textStyle = if (mono) {
             MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily, color = TextIce)
@@ -1215,7 +1729,7 @@ private fun StudioTextField(
             MaterialTheme.typography.bodyMedium.copy(color = TextIce)
         },
         colors = studioFieldColors(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(tag)
@@ -1225,12 +1739,12 @@ private fun StudioTextField(
 @Composable
 private fun studioFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = LiveCrimson,
-    unfocusedBorderColor = StudioOutline,
+    unfocusedBorderColor = StudioOutline.copy(alpha = 0.85f),
     focusedLabelColor = LiveCrimson,
     unfocusedLabelColor = TextMuted,
     cursorColor = LiveCrimson,
-    focusedContainerColor = StudioPanel,
-    unfocusedContainerColor = StudioPanel
+    focusedContainerColor = StudioObsidian,
+    unfocusedContainerColor = StudioObsidian
 )
 
 @Composable
@@ -1239,17 +1753,37 @@ private fun StudioToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        onClick = { onCheckedChange(!checked) },
+        color = StudioPanel,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, StudioOutline.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
     ) {
-        Text(label, style = MaterialTheme.typography.titleSmall, color = TextIce)
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = LiveCrimson)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = TextIce,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = LiveCrimson,
+                    uncheckedTrackColor = StudioObsidian,
+                    uncheckedBorderColor = StudioOutline
+                )
+            )
+        }
     }
 }
 
@@ -1261,18 +1795,33 @@ private fun StudioSliderRow(
     range: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit
 ) {
-    Column {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioPanel)
+            .border(1.dp, StudioOutline.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = TextMuted)
-            Text(
-                valueLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioAmber,
-                fontFamily = JetBrainsMonoFamily
-            )
+            Surface(
+                color = StudioObsidian,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.border(1.dp, StudioOutline.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+            ) {
+                Text(
+                    valueLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioAmber,
+                    fontFamily = JetBrainsMonoFamily,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
         }
         Slider(
             value = value,
@@ -1283,7 +1832,7 @@ private fun StudioSliderRow(
                 activeTrackColor = LiveCrimson,
                 inactiveTrackColor = StudioOutline
             ),
-            modifier = Modifier.height(28.dp)
+            modifier = Modifier.height(26.dp)
         )
     }
 }
@@ -1297,21 +1846,55 @@ private fun OverlayToggleChip(
 ) {
     Surface(
         onClick = { onToggle(!checked) },
-        color = if (checked) TallyGreen.copy(alpha = 0.2f) else StudioPanel,
-        shape = RoundedCornerShape(10.dp),
+        color = if (checked) TallyGreen.copy(alpha = 0.16f) else StudioObsidian,
+        shape = RoundedCornerShape(8.dp),
         modifier = modifier
             .heightIn(min = 48.dp)
             .border(
                 1.dp,
-                if (checked) TallyGreen else StudioOutline,
-                RoundedCornerShape(10.dp)
+                if (checked) TallyGreen.copy(alpha = 0.85f) else StudioOutline.copy(alpha = 0.75f),
+                RoundedCornerShape(8.dp)
             )
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium
+                ),
                 color = if (checked) TallyGreen else TextMuted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProChoiceChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = if (selected) LiveCrimson.copy(alpha = 0.18f) else StudioObsidian,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .border(
+                1.dp,
+                if (selected) LiveCrimson.copy(alpha = 0.85f) else StudioOutline.copy(alpha = 0.75f),
+                RoundedCornerShape(8.dp)
+            )
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (selected) Color.White else TextMuted,
                 maxLines = 1
             )
         }
